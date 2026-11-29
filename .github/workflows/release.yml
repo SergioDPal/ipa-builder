@@ -64,10 +64,13 @@ jobs:
             echo "::error::Public builds must not contain a Worker URL (EXPO_PUBLIC_API_BASE_URL must be empty)."
             exit 1
           fi
-          if [ -e target/.env ] || ls target/.env.* >/dev/null 2>&1; then
-            echo "::error::The Temufy checkout contains an .env file; public builds must not read one."
+          # Expo loads .env, .env.local and .env.<mode>(.local); .env.example is only a template.
+          for file in target/.env target/.env.*; do
+            [ -e "$file" ] || continue
+            [ "$(basename "$file")" = ".env.example" ] && continue
+            echo "::error::The Temufy checkout contains $(basename "$file"); public builds must not read one."
             exit 1
-          fi
+          done
           echo "No Worker URL configured: users enter their own."
 
       - uses: actions/setup-node@v4
