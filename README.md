@@ -122,20 +122,34 @@ When it finishes (~10-15 min), open that run → **Artifacts** → download the 
 
 ## 📦 Temufy public releases
 
-`release.yml` builds Temufy and publishes one public GitHub Release with fixed file names, so
-Temufy's setup wizard can always link to `releases/latest/download/<file>`
-(currently `Temufy.ipa`).
+Temufy's setup wizard links to `releases/latest/download/<file>` here, so every public release
+has the same fixed file names and always contains all of them.
 
-- **Start it:** **Actions** → **Release** → **Run workflow** (pick the Temufy branch, tag or
-  commit; `main` by default), or `gh workflow run release.yml --repo SergioDPal/ipa-builder -f ref=main`.
-- **All or nothing:** the release is published only after every build succeeded, so a `latest`
-  link never points at a release that's missing a file. Tags look like `v<app version>-<run number>`.
+| Workflow | What it does |
+|---|---|
+| `release-build.yml` | Shared, read-only build. Resolves the Temufy ref **once** to a full commit SHA and builds every platform from it. |
+| `release.yml` | **Actions → Release → Run workflow** (or `gh workflow run release.yml --repo SergioDPal/ipa-builder -f ref=main`). Only the owner, only from `main`. Builds, then publishes. |
+| `release-check.yml` | Pull requests that touch the release: tests, a full build and a dry run. It can't publish. |
+
+- **Publishing is all or nothing.** `scripts/release/publish.mjs` creates a draft, uploads every
+  file, checks names and sizes on GitHub, and only then makes it the latest release. If anything
+  fails, the draft stays unpublished and the previous latest release keeps serving downloads.
+  Re-running the same run deletes its unfinished draft first; a tag that's already published is
+  never touched. Publication runs one at a time. Tags look like `v<app version>-<run number>`,
+  and the release notes record the full Temufy commit.
+- **Temporary gate:** the required file list is the full set (`Temufy.ipa`, `Temufy.apk`,
+  `source.json`, and the four desktop apps). Until #2-#4 add those builds, a release run builds
+  and then refuses to publish; the pull request dry run reports what's still missing.
 - **No Worker URL:** public builds are for people running their own Temufy backend, so
-  `EXPO_PUBLIC_API_BASE_URL` is forced empty and the app is checked for the personal URL from
+  `EXPO_PUBLIC_API_BASE_URL` is forced empty and the app is searched for the personal URL from
   the repo variable. The personal build with that URL is still `build-ipa.yml`.
-- **Hand-uploaded files:** `Temufy-Auto-Refresh.shortcut`, if present on the current latest
-  release, is copied to the new one.
-- **Pull requests** that change `release.yml` run everything as a dry run: nothing is published.
+- **Hand-uploaded files:** `Temufy-Auto-Refresh.shortcut` on the current latest release is
+  copied to the new one and checked against GitHub's size and digest. Any error looking it up
+  stops the run, so it's never silently dropped.
+- **Tokens:** `CROSS_REPO_TOKEN` should be a fine-grained token limited to `SergioDPal/Temufy`
+  with **Contents: Read-only**. Checkouts don't keep it on disk (`persist-credentials: false`).
+  Publishing uses the workflow's own token, with write access only in the publish job.
+- Tests: `node --test "scripts/release/*.test.mjs"`.
 
 ## 💡 Good to know
 

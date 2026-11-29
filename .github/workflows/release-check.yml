@@ -1,0 +1,68 @@
+name: Release check
+
+# Read-only checks for pull requests that change the release: the publish script's tests, a full
+# build of every platform (release-build.yml) and a dry run that prepares the release without
+# writing anything. It can't publish: no job here has write permission. Pull requests from other
+# people's forks never get secrets, so the build and dry run only run for this repository's own
+# branches. Never pull_request_target.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/release*.yml"
+      - "scripts/release/**"
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Publish script tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test "scripts/release/*.test.mjs"
+
+  build:
+    name: Build
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/release-build.yml
+    with:
+      temufy_ref: main
+    secrets:
+      CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+
+  dry-run:
+    name: Dry run (nothing is published)
+    needs: [tests, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: assets
+          merge-multiple: true
+      - name: Prepare the release without publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          TEMUFY_SHA: ${{ needs.build.outputs.sha }}
+        run: >-
+          node scripts/release/publish.mjs --dry-run
+          --dir assets
+          --tag "v${VERSION}-dry-run"
+          --version "$VERSION"
+          --temufy-sha "$TEMUFY_SHA"
