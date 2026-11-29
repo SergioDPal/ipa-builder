@@ -1,0 +1,198 @@
+name: Release
+
+# Builds Temufy and publishes ONE public GitHub Release with fixed asset names, so Temufy's setup
+# wizard can always link to releases/latest/download/<file>. Every release must contain every file:
+# the publish job only runs after all build jobs succeeded, and is the only job that can write.
+#
+# Public builds are for anyone running their own Temufy backend, so they never contain the
+# maintainer's Worker URL (EXPO_PUBLIC_API_BASE_URL is forced empty and checked). The personal
+# build with that URL stays in build-ipa.yml.
+#
+# Started by hand only (workflow_dispatch). On pull requests that change this file it does a dry
+# run: everything is built and the release is prepared, but nothing is published.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Temufy branch, tag or commit to build"
+        required: false
+        default: "main"
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TEMUFY_REF: ${{ inputs.ref || 'main' }}
+
+jobs:
+  ios:
+    name: iOS (Temufy.ipa)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      EXPO_PUBLIC_API_BASE_URL: ""
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - name: Check out Temufy
+        uses: actions/checkout@v4
+        with:
+          repository: SergioDPal/Temufy
+          ref: ${{ env.TEMUFY_REF }}
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          path: target
+
+      - name: Read the app version
+        id: version
+        working-directory: target
+        run: |
+          echo "version=$(node -p "require('./app.json').expo.version")" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Refuse a Worker URL in the public build
+        run: |
+          if [ -n "$EXPO_PUBLIC_API_BASE_URL" ]; then
+            echo "::error::Public builds must not contain a Worker URL (EXPO_PUBLIC_API_BASE_URL must be empty)."
+            exit 1
+          fi
+          if [ -e target/.env ] || ls target/.env.* >/dev/null 2>&1; then
+            echo "::error::The Temufy checkout contains an .env file; public builds must not read one."
+            exit 1
+          fi
+          echo "No Worker URL configured: users enter their own."
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Select latest available Xcode
+        run: |
+          LATEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -n1)
+          sudo xcode-select -s "$LATEST"
+          xcodebuild -version
+
+      - name: Install JS dependencies
+        working-directory: target
+        run: npm ci
+
+      - name: Prebuild native iOS project
+        working-directory: target
+        run: npx expo prebuild --platform ios --non-interactive
+
+      - name: Install CocoaPods dependencies
+        working-directory: target/ios
+        run: pod install
+
+      - name: Find workspace and scheme
+        id: scheme
+        working-directory: target
+        run: |
+          WORKSPACE=$(ls -d ios/*.xcworkspace | head -n1)
+          PROJECT=$(ls -d ios/*.xcodeproj | head -n1)
+          echo "workspace=$WORKSPACE" >> "$GITHUB_OUTPUT"
+          echo "scheme=$(basename "$PROJECT" .xcodeproj)" >> "$GITHUB_OUTPUT"
+
+      - name: Build (unsigned)
+        working-directory: target
+        run: |
+          xcodebuild \
+            -workspace "${{ steps.scheme.outputs.workspace }}" \
+            -scheme "${{ steps.scheme.outputs.scheme }}" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Package Temufy.ipa
+        working-directory: target
+        run: |
+          APP_PATH=$(find build/DerivedData/Build/Products -maxdepth 2 -name "*.app" -type d | head -n1)
+          if [ -z "$APP_PATH" ]; then echo "::error::No .app bundle found in build products"; exit 1; fi
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          (cd build && zip -qr Temufy.ipa Payload)
+
+      # Belt and braces: the personal URL (the repo variable used by build-ipa.yml) must not appear
+      # anywhere in the public app. The value is never printed.
+      - name: Check the app doesn't contain the personal Worker URL
+        working-directory: target
+        env:
+          PERSONAL_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL }}
+        run: |
+          if [ -n "$PERSONAL_URL" ] && grep -rqaF "$PERSONAL_URL" build/Payload; then
+            echo "::error::The public app contains the personal Worker URL."
+            exit 1
+          fi
+          echo "The personal Worker URL isn't in the app."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-ios
+          path: target/build/Temufy.ipa
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.ios.outputs.version }}
+      TEMUFY_COMMIT: ${{ needs.ios.outputs.commit }}
+      DRY_RUN: ${{ github.event_name != 'workflow_dispatch' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: assets
+          merge-multiple: true
+
+      - name: Check every release file is there
+        run: |
+          for file in Temufy.ipa; do
+            test -s "assets/$file" || { echo "::error::Missing $file"; exit 1; }
+          done
+          ls -l assets
+
+      # Temufy-Auto-Refresh.shortcut is uploaded by hand (Temufy #65). Carry it over from the
+      # current latest release so its releases/latest/download link keeps working.
+      - name: Carry over the hand-uploaded shortcut
+        run: |
+          previous=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          if [ -n "$previous" ] && gh release view "$previous" --json assets --jq '.assets[].name' | grep -qx "Temufy-Auto-Refresh.shortcut"; then
+            gh release download "$previous" --pattern "Temufy-Auto-Refresh.shortcut" --dir assets
+            echo "Carried over Temufy-Auto-Refresh.shortcut from $previous."
+          else
+            echo "No shortcut to carry over."
+          fi
+
+      - name: Publish
+        run: |
+          tag="v${VERSION}-${GITHUB_RUN_NUMBER}"
+          notes="Temufy ${VERSION} (Temufy commit ${TEMUFY_COMMIT}). Unsigned builds for people who run their own Temufy backend: the app asks for your own Worker URL."
+          echo "Release $tag with: $(ls assets | tr '\n' ' ')"
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run (pull request): nothing published."
+            exit 0
+          fi
+          gh release create "$tag" assets/* --target "$GITHUB_SHA" --title "Temufy ${VERSION} (build ${GITHUB_RUN_NUMBER})" --notes "$notes" --latest

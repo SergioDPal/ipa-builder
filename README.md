@@ -120,6 +120,23 @@ Prefer clicking? Go to the **Actions** tab of your copy of this repo →
 
 When it finishes (~10-15 min), open that run → **Artifacts** → download the `.ipa`.
 
+## 📦 Temufy public releases
+
+`release.yml` builds Temufy and publishes one public GitHub Release with fixed file names, so
+Temufy's setup wizard can always link to `releases/latest/download/<file>`
+(currently `Temufy.ipa`).
+
+- **Start it:** **Actions** → **Release** → **Run workflow** (pick the Temufy branch, tag or
+  commit; `main` by default), or `gh workflow run release.yml --repo SergioDPal/ipa-builder -f ref=main`.
+- **All or nothing:** the release is published only after every build succeeded, so a `latest`
+  link never points at a release that's missing a file. Tags look like `v<app version>-<run number>`.
+- **No Worker URL:** public builds are for people running their own Temufy backend, so
+  `EXPO_PUBLIC_API_BASE_URL` is forced empty and the app is checked for the personal URL from
+  the repo variable. The personal build with that URL is still `build-ipa.yml`.
+- **Hand-uploaded files:** `Temufy-Auto-Refresh.shortcut`, if present on the current latest
+  release, is copied to the new one.
+- **Pull requests** that change `release.yml` run everything as a dry run: nothing is published.
+
 ## 💡 Good to know
 
 | | |
