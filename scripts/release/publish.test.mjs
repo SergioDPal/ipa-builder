@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { carryOverShortcut, createGitHubApi, dryRun, GitHubError, publishRelease, releaseText, REQUIRED_ASSETS, SHORTCUT } from "./publish.mjs";
+import { carryOverShortcut, createGitHubApi, dryRun, GitHubError, publishRelease, releaseText, REQUIRED_ASSETS, runNumberOf, SHORTCUT, UnknownOutcomeError } from "./publish.mjs";
 
 const quiet = () => {};
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -35,7 +35,12 @@ function fakeGitHub({ releases = [], tags = [], fail = {} } = {}) {
       const published = state.releases.filter((release) => !release.draft);
       return published.find((release) => release.latest) ?? null;
     },
-    listReleases: async () => { calls.push(["listReleases"]); maybeFail("listReleases"); return state.releases; },
+    listReleases: async () => { calls.push(["listReleases"]); maybeFail("listReleases"); return state.releases.map((release) => ({ ...release })); },
+    getRelease: async (id) => {
+      calls.push(["getRelease", id]);
+      maybeFail("getRelease");
+      return { ...state.releases.find((release) => release.id === id) };
+    },
     tagExists: async (tag) => { calls.push(["tagExists", tag]); return state.tags.has(tag); },
     createRelease: async (data) => {
       calls.push(["createRelease", data.tag_name, data.draft, data.make_latest]);
@@ -59,6 +64,8 @@ function fakeGitHub({ releases = [], tags = [], fail = {} } = {}) {
       const release = state.releases.find((candidate) => candidate.id === id);
       Object.assign(release, { draft: data.draft, latest: data.make_latest === "true" });
       state.tags.add(release.tag_name);
+      // GitHub applied the change, but the response never arrived.
+      if (fail.lostUpdate) throw new GitHubError("PATCH /releases failed: socket hang up", 0);
     },
     deleteRelease: async (id) => { calls.push(["deleteRelease", id]); state.releases = state.releases.filter((release) => release.id !== id); },
     downloadAsset: async (id) => {
@@ -77,7 +84,7 @@ test("publishes in order: draft, every upload, verification, then latest", async
   const dir = await folder(t, complete());
   const { api, calls } = fakeGitHub({ releases: [{ id: 1, tag_name: "v1.0.0-1", latest: true }] });
   await publishRelease({ api, dir, tag: "v1.0.0-2", target: "abc", name: "n", body: "b", log: quiet });
-  assert.deepEqual(names(calls), ["listReleases", "tagExists", "createRelease", ...REQUIRED_ASSETS.map(() => "uploadAsset"), "listAssets", "updateRelease", "latestRelease"]);
+  assert.deepEqual(names(calls), ["listReleases", "tagExists", "createRelease", ...REQUIRED_ASSETS.map(() => "uploadAsset"), "listAssets", "listReleases", "updateRelease", "getRelease", "latestRelease"]);
   assert.deepEqual(calls.find(([name]) => name === "createRelease"), ["createRelease", "v1.0.0-2", true, "false"]);
   assert.deepEqual(calls.find(([name]) => name === "updateRelease").slice(2), [false, "true"]);
   assert.equal(await latestTag(api), "v1.0.0-2");
@@ -91,7 +98,7 @@ test("missing, empty or unexpected files publish nothing and make no GitHub call
   ]) {
     const dir = await folder(t, files);
     const { api, calls } = fakeGitHub();
-    await assert.rejects(publishRelease({ api, dir, tag: "v1", target: "abc", name: "n", body: "b", log: quiet }), /Not publishing v1: (missing Temufy.ipa|empty Temufy.apk|unexpected notes.txt)/);
+    await assert.rejects(publishRelease({ api, dir, tag: "v1.0.0-1", target: "abc", name: "n", body: "b", log: quiet }), /Not publishing v1\.0\.0-1: (missing Temufy.ipa|empty Temufy.apk|unexpected notes.txt)/);
     assert.deepEqual(calls, []);
   }
 });
@@ -99,7 +106,7 @@ test("missing, empty or unexpected files publish nothing and make no GitHub call
 test("the temporary gate: only Temufy.ipa built (before #2-#4) never publishes", async (t) => {
   const dir = await folder(t, { "Temufy.ipa": "ipa" });
   const { api, calls } = fakeGitHub();
-  await assert.rejects(publishRelease({ api, dir, tag: "v1", target: "abc", name: "n", body: "b", log: quiet }), /missing Temufy\.apk, source\.json, Temufy-Setup-Windows\.exe/);
+  await assert.rejects(publishRelease({ api, dir, tag: "v1.0.0-1", target: "abc", name: "n", body: "b", log: quiet }), /missing Temufy\.apk, source\.json, Temufy-Setup-Windows\.exe/);
   assert.deepEqual(calls, []);
 });
 
@@ -139,7 +146,7 @@ test("a re-run deletes its own unfinished draft and publishes a fresh one", asyn
   assert.equal(await latestTag(api), "v1.0.0-2");
 });
 
-test("a tag that's already published, or exists without a release, is never touched", async (t) => {
+test("a tag that's already published with other files, or exists without a release, is never touched", async (t) => {
   const dir = await folder(t, complete());
   const published = fakeGitHub({ releases: [{ id: 1, tag_name: "v1.0.0-2", latest: true }] });
   await assert.rejects(publishRelease({ api: published.api, dir, tag: "v1.0.0-2", target: "abc", name: "n", body: "b", log: quiet }), /already published/);
@@ -147,6 +154,101 @@ test("a tag that's already published, or exists without a release, is never touc
   const bareTag = fakeGitHub({ tags: ["v1.0.0-2"] });
   await assert.rejects(publishRelease({ api: bareTag.api, dir, tag: "v1.0.0-2", target: "abc", name: "n", body: "b", log: quiet }), /already exists without a release/);
   assert.ok(!names(bareTag.calls).includes("createRelease"));
+});
+
+const publish = (api, dir, tag, log = quiet) => publishRelease({ api, dir, tag, target: "abc", name: "n", body: "b", log });
+const writes = (calls) => names(calls).filter((name) => ["createRelease", "uploadAsset", "updateRelease", "deleteRelease"].includes(name));
+
+test("regression: an older run finishing after a newer one is published never replaces it", async (t) => {
+  const dir = await folder(t, complete());
+  const { api, calls } = fakeGitHub({ releases: [{ id: 1, tag_name: "v1.0.0-3", latest: true }] });
+  await publish(api, dir, "v1.0.0-5");
+  calls.length = 0;
+  await assert.rejects(publish(api, dir, "v1.0.0-4"), /Not publishing v1\.0\.0-4: a newer run already published v1\.0\.0-5/);
+  assert.deepEqual(writes(calls), []);
+  assert.equal(await latestTag(api), "v1.0.0-5");
+});
+
+test("stale runs are judged by run number, not by which release is marked latest", async (t) => {
+  // After a manual rollback (an older release set as latest), a newer one still exists.
+  const dir = await folder(t, complete());
+  const { api, calls } = fakeGitHub({ releases: [{ id: 1, tag_name: "v1.0.0-3", latest: true }, { id: 2, tag_name: "v1.0.0-6" }] });
+  await assert.rejects(publish(api, dir, "v1.0.0-5"), /a newer run already published v1\.0\.0-6/);
+  assert.deepEqual(writes(calls), []);
+  await publish(api, dir, "v1.0.0-7");
+  assert.equal(await latestTag(api), "v1.0.0-7");
+});
+
+test("a newer release published while this one uploads stops it before publishing", async (t) => {
+  const dir = await folder(t, complete());
+  let fake;
+  fake = fakeGitHub({
+    releases: [{ id: 1, tag_name: "v1.0.0-3", latest: true }],
+    fail: {
+      uploadAsset: (name) => {
+        if (name === "Temufy.ipa") fake.state.releases.push({ id: 50, tag_name: "v1.0.0-9", draft: false, latest: false, assets: [] });
+        return false;
+      },
+    },
+  });
+  await assert.rejects(publish(fake.api, dir, "v1.0.0-4"), /a newer run published v1\.0\.0-9 meanwhile/);
+  assert.ok(!names(fake.calls).includes("updateRelease"));
+  assert.equal(fake.state.releases.find((release) => release.tag_name === "v1.0.0-4").draft, true);
+});
+
+test("a tag without a run number is refused", async (t) => {
+  const dir = await folder(t, complete());
+  await assert.rejects(publish(fakeGitHub().api, dir, "latest"), /doesn't end with a run number/);
+});
+
+test("lost response: GitHub published it, the request failed here, and the run confirms success", async (t) => {
+  const dir = await folder(t, complete());
+  const lines = [];
+  const { api } = fakeGitHub({ releases: [{ id: 1, tag_name: "v1.0.0-1", latest: true }], fail: { lostUpdate: true } });
+  const result = await publish(api, dir, "v1.0.0-2", (line) => lines.push(line));
+  assert.equal(result.tag, "v1.0.0-2");
+  assert.ok(lines.some((line) => line.startsWith("The publish request reported an error, but GitHub shows v1.0.0-2 published")));
+  assert.equal(await latestTag(api), "v1.0.0-2");
+});
+
+test("failed reconciliation is reported as an unknown outcome, never as unpublished", async (t) => {
+  const dir = await folder(t, complete());
+  const readBack = fakeGitHub({ releases: [{ id: 1, tag_name: "v1.0.0-1", latest: true }], fail: { lostUpdate: true, getRelease: new GitHubError("GET /releases/101 returned 502", 502) } });
+  await assert.rejects(publish(readBack.api, dir, "v1.0.0-2"), (error) => error instanceof UnknownOutcomeError && /socket hang up.*Reading the release back failed.*returned 502.*unknown whether v1\.0\.0-2/s.test(error.message));
+  let fake;
+  fake = fakeGitHub({
+    releases: [{ id: 1, tag_name: "v1.0.0-1", latest: true }],
+    fail: { latestRelease: () => fake.state.releases.some((release) => release.tag_name === "v1.0.0-2" && !release.draft) && new GitHubError("GET /releases/latest returned 503", 503) },
+  });
+  await assert.rejects(publish(fake.api, dir, "v1.0.0-2"), (error) => error instanceof UnknownOutcomeError && /is published, but checking the latest release failed/.test(error.message));
+});
+
+test("a re-run after an unknown outcome confirms the published release and changes nothing", async (t) => {
+  const dir = await folder(t, complete());
+  const { api, calls } = fakeGitHub({ releases: [{ id: 1, tag_name: "v1.0.0-1", latest: true }], fail: { lostUpdate: true, getRelease: new GitHubError("returned 502", 502) } });
+  await assert.rejects(publish(api, dir, "v1.0.0-2"), UnknownOutcomeError);
+  calls.length = 0;
+  const result = await publish(api, dir, "v1.0.0-2");
+  assert.equal(result.alreadyPublished, true);
+  assert.deepEqual(writes(calls), []);
+  assert.equal(await latestTag(api), "v1.0.0-2");
+});
+
+test("a published release of this run that isn't the latest is left alone", async (t) => {
+  const dir = await folder(t, complete());
+  const fake = fakeGitHub({ releases: [{ id: 1, tag_name: "v1.0.0-1", latest: true }] });
+  await publish(fake.api, dir, "v1.0.0-2");
+  for (const release of fake.state.releases) release.latest = release.tag_name === "v1.0.0-1";
+  fake.calls.length = 0;
+  await assert.rejects(publish(fake.api, dir, "v1.0.0-2"), /already published, but v1\.0\.0-1 is the latest\. It's left as it is/);
+  assert.deepEqual(writes(fake.calls), []);
+});
+
+test("run numbers are read from release tags", () => {
+  assert.equal(runNumberOf("v1.0.0-12"), 12);
+  assert.equal(runNumberOf("v2.1.0-beta-3"), 3);
+  assert.equal(runNumberOf("v1.0.0"), null);
+  assert.equal(runNumberOf(undefined), null);
 });
 
 test("shortcut: carried over and checked against GitHub's size and digest", async (t) => {

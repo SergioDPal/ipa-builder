@@ -1,16 +1,21 @@
 // Publishes one Temufy release with fixed asset names (see README, "Temufy public releases").
 //
-// Order, so a failure never changes what releases/latest/download/<file> serves:
+// Order, so a failure never silently changes what releases/latest/download/<file> serves:
 //   1. Check the built files: every required name present and non-empty, nothing unexpected.
 //   2. Carry the hand-uploaded shortcut over from the current latest release. This fails closed:
 //      only GitHub confirming there's no release (404) or no shortcut skips it; any other lookup
 //      or download error stops the run, and the copy is checked against GitHub's size and digest.
-//   3. Refuse a tag that already exists (published release or git tag); delete an unfinished
-//      draft with the same tag left by an earlier attempt (a re-run reuses the run number).
-//   4. Create a draft, upload every file, check names, sizes and states on GitHub.
-//   5. Only then publish the draft as latest, and confirm GitHub serves it as latest.
-// If 4 or 5 fail, the draft stays unpublished (re-running the workflow cleans it up) and the
-// previous latest release is untouched.
+//   3. If this run's tag is already published (an earlier attempt of the same run succeeded),
+//      confirm it matches and stop; a published release is never deleted or changed. Refuse stale
+//      runs: the run number is the release's identity, and a run older than the newest published
+//      release never publishes, whatever order the runs finished in. Refuse a bare git tag;
+//      delete an unfinished draft with this tag left by an earlier attempt.
+//   4. Create a draft, upload every file, check names, sizes and states on GitHub, and check
+//      again that no newer release was published meanwhile.
+//   5. Publish the draft as latest, then read the release back to learn what actually happened:
+//      published and latest (success), still a draft (failure, previous latest untouched), or
+//      unknown (GitHub couldn't be read back: check the Releases page before re-running).
+// Going back to an older release is a separate, manual operation (see README), not a run.
 //
 // Usage: node scripts/release/publish.mjs --dir <assets> --tag <tag> --target <ipa-builder sha>
 //          --version <app version> --temufy-sha <full sha> [--dry-run]
@@ -36,6 +41,16 @@ export const REQUIRED_ASSETS = Object.freeze([
   "Temufy-Setup-Linux.AppImage",
 ]);
 export const OPTIONAL_ASSETS = Object.freeze([SHORTCUT]);
+
+// The run number at the end of a release tag (v<version>-<run number>): the release's identity.
+const RUN_TAG = /^v.+-(\d+)$/;
+export function runNumberOf(tag) {
+  const match = RUN_TAG.exec(tag ?? "");
+  return match ? Number(match[1]) : null;
+}
+
+// The publish request's outcome couldn't be confirmed either way.
+export class UnknownOutcomeError extends Error {}
 
 export class GitHubError extends Error {
   constructor(message, status) {
@@ -71,6 +86,7 @@ export function createGitHubApi({ token, repo, fetch = globalThis.fetch, api = "
     latestRelease: () => notFoundAs(call("GET", `${repoUrl}/releases/latest`), null),
     // Drafts are only visible in the list (not by tag), so look there.
     listReleases: () => call("GET", `${repoUrl}/releases?per_page=100`),
+    getRelease: (id) => call("GET", `${repoUrl}/releases/${id}`),
     tagExists: async (tag) => (await notFoundAs(call("GET", `${repoUrl}/git/ref/tags/${encodeURIComponent(tag)}`), null)) !== null,
     createRelease: (data) => call("POST", `${repoUrl}/releases`, { body: JSON.stringify(data), expect: [201] }),
     updateRelease: (id, data) => call("PATCH", `${repoUrl}/releases/${id}`, { body: JSON.stringify(data) }),
@@ -138,15 +154,39 @@ function describe({ missing, empty, unexpected }) {
   ].filter(Boolean).join("; ");
 }
 
+function assetMismatches(local, remoteAssets) {
+  const remote = new Map(remoteAssets.map((asset) => [asset.name, asset]));
+  const wrong = [...local].filter(([name, { size }]) => remote.get(name)?.size !== size || remote.get(name)?.state !== "uploaded").map(([name]) => name);
+  const extra = [...remote.keys()].filter((name) => !local.has(name));
+  return [...wrong, ...extra];
+}
+
+function newerPublished(releases, runNumber) {
+  return releases.filter((release) => !release.draft && runNumberOf(release.tag_name) > runNumber).map((release) => release.tag_name);
+}
+
 export async function publishRelease({ api, dir, tag, target, name, body, required = REQUIRED_ASSETS, optional = OPTIONAL_ASSETS, log = console.log }) {
+  const runNumber = runNumberOf(tag);
+  if (runNumber === null) throw new Error(`${tag} doesn't end with a run number (v<version>-<run number>).`);
   const assets = await localAssets(dir);
   const problems = checkAssets(assets, { required, optional });
   if (problems.missing.length + problems.empty.length + problems.unexpected.length > 0) {
     throw new Error(`Not publishing ${tag}: ${describe(problems)}.`);
   }
 
-  const existing = (await api.listReleases()).find((release) => release.tag_name === tag);
-  if (existing && !existing.draft) throw new Error(`${tag} is already published. Start a new run for a new release.`);
+  const releases = await api.listReleases();
+  const existing = releases.find((release) => release.tag_name === tag);
+  if (existing && !existing.draft) {
+    // An earlier attempt of this run published it (for example its response was lost). Never touch it.
+    const mismatches = assetMismatches(assets, existing.assets ?? []);
+    if (mismatches.length > 0) throw new Error(`${tag} is already published with different files (${mismatches.join(", ")}). It's left as it is; start a new run for a new release.`);
+    const latest = await api.latestRelease();
+    if (latest?.tag_name !== tag) throw new Error(`${tag} is already published, but ${latest?.tag_name ?? "no release"} is the latest. It's left as it is.`);
+    log(`${tag} was already published by an earlier attempt of this run, with these files, as the latest release. Nothing to do.`);
+    return { tag, assets: [...assets.keys()], alreadyPublished: true };
+  }
+  const newer = newerPublished(releases, runNumber);
+  if (newer.length > 0) throw new Error(`Not publishing ${tag}: a newer run already published ${newer.join(", ")}. Older runs never replace newer releases.`);
   if (!existing && await api.tagExists(tag)) throw new Error(`The tag ${tag} already exists without a release. Start a new run for a new release.`);
   if (existing) {
     log(`Deleting the unfinished draft ${tag} left by an earlier attempt.`);
@@ -154,22 +194,47 @@ export async function publishRelease({ api, dir, tag, target, name, body, requir
   }
 
   const draft = await api.createRelease({ tag_name: tag, target_commitish: target, name, body, draft: true, make_latest: "false" });
-  log(`Created draft ${tag}. If anything below fails, it stays an unpublished draft and the current latest release is untouched.`);
+  log(`Created draft ${tag}. Until it's published, the current latest release is untouched.`);
   for (const [assetName, { path, size }] of assets) {
     await api.uploadAsset(draft.id, assetName, await readFile(path));
     log(`Uploaded ${assetName} (${size} bytes).`);
   }
+  const mismatches = assetMismatches(assets, await api.listAssets(draft.id));
+  if (mismatches.length > 0) throw new Error(`The draft ${tag} doesn't match the built files (${mismatches.join(", ")}); not publishing.`);
+  const newerNow = newerPublished(await api.listReleases(), runNumber);
+  if (newerNow.length > 0) throw new Error(`Not publishing ${tag}: a newer run published ${newerNow.join(", ")} meanwhile. The draft stays unpublished.`);
 
-  const uploaded = new Map((await api.listAssets(draft.id)).map((asset) => [asset.name, asset]));
-  const mismatches = [...assets].filter(([assetName, { size }]) => uploaded.get(assetName)?.size !== size || uploaded.get(assetName)?.state !== "uploaded").map(([assetName]) => assetName);
-  const extra = [...uploaded.keys()].filter((assetName) => !assets.has(assetName));
-  if (mismatches.length > 0 || extra.length > 0) {
-    throw new Error(`The draft ${tag} doesn't match the built files (${[...mismatches, ...extra].join(", ")}); not publishing.`);
+  return publishDraft({ api, draft, tag, assets, log });
+}
+
+// Publishes the draft, then reads the real state back: the request can succeed on GitHub and
+// still fail here (lost response), or fail after GitHub applied it.
+async function publishDraft({ api, draft, tag, assets, log }) {
+  let requestError = null;
+  try {
+    await api.updateRelease(draft.id, { draft: false, make_latest: "true" });
+  } catch (error) {
+    requestError = error;
   }
+  const requestNote = requestError ? `The publish request failed (${requestError.message}). ` : "";
+  const unknown = (what, error) => new UnknownOutcomeError(`${requestNote}${what} (${error.message}), so it's unknown whether ${tag} is the latest release. Check the Releases page before re-running; a re-run never changes a published release.`);
 
-  await api.updateRelease(draft.id, { draft: false, make_latest: "true" });
-  const latest = await api.latestRelease();
-  if (latest?.tag_name !== tag) throw new Error(`Published ${tag}, but GitHub reports ${latest?.tag_name ?? "no release"} as latest.`);
+  let release;
+  try {
+    release = await api.getRelease(draft.id);
+  } catch (error) {
+    throw unknown("Reading the release back failed", error);
+  }
+  if (release.draft) throw new Error(`${requestNote}${tag} wasn't published: it's still a draft, and the previous latest release is untouched. Re-run to try again.`);
+
+  let latest;
+  try {
+    latest = await api.latestRelease();
+  } catch (error) {
+    throw unknown(`${tag} is published, but checking the latest release failed`, error);
+  }
+  if (latest?.tag_name !== tag) throw new Error(`${requestNote}${tag} is published, but GitHub reports ${latest?.tag_name ?? "no release"} as the latest. Check the Releases page.`);
+  if (requestError) log(`The publish request reported an error, but GitHub shows ${tag} published as the latest release.`);
   log(`Published ${tag} as the latest release with ${[...assets.keys()].join(", ")}.`);
   return { tag, assets: [...assets.keys()] };
 }
@@ -214,7 +279,9 @@ async function main() {
     return;
   }
   await carryOverShortcut({ api, dir });
-  const { name, body } = releaseText({ version: values.version, temufySha: values["temufy-sha"], runNumber: process.env.GITHUB_RUN_NUMBER ?? "local" });
+  const runNumber = runNumberOf(values.tag);
+  if (runNumber === null || String(runNumber) !== process.env.GITHUB_RUN_NUMBER) throw new Error(`--tag must end with this run's number (GITHUB_RUN_NUMBER ${process.env.GITHUB_RUN_NUMBER}).`);
+  const { name, body } = releaseText({ version: values.version, temufySha: values["temufy-sha"], runNumber });
   await publishRelease({ api, dir, tag: values.tag, target: values.target, name, body });
 }
 

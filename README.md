@@ -132,11 +132,20 @@ has the same fixed file names and always contains all of them.
 | `release-check.yml` | Pull requests that touch the release: tests, a full build and a dry run. It can't publish. |
 
 - **Publishing is all or nothing.** `scripts/release/publish.mjs` creates a draft, uploads every
-  file, checks names and sizes on GitHub, and only then makes it the latest release. If anything
-  fails, the draft stays unpublished and the previous latest release keeps serving downloads.
-  Re-running the same run deletes its unfinished draft first; a tag that's already published is
-  never touched. Publication runs one at a time. Tags look like `v<app version>-<run number>`,
-  and the release notes record the full Temufy commit.
+  file, checks names and sizes on GitHub, publishes it as the latest release, and reads the
+  release back to confirm what happened. A failure before publishing leaves an unpublished draft
+  and the previous latest release keeps serving downloads. If the publish request itself fails or
+  its answer is lost, the run reports one of: published after all (success), still a draft
+  (nothing changed), or **unknown** (GitHub couldn't be read back: check the Releases page). A
+  re-run of the same run replaces its own unfinished draft, or confirms the release if an earlier
+  attempt already published it. A published release is never deleted or changed.
+- **Newest wins, by run number.** Tags look like `v<app version>-<run number>`, and the release
+  notes record the full Temufy commit. The release workflow runs one at a time across all refs,
+  and a run older than the newest published release refuses to publish, so a slow old run can't
+  replace a newer release.
+- **Going back to an older release** is a separate, manual operation: on the Releases page, edit
+  the older release and tick **Set as the latest release**. To ship older Temufy code as a new
+  release instead, run the workflow with that Temufy ref: it gets a new, higher run number.
 - **Temporary gate:** the required file list is the full set (`Temufy.ipa`, `Temufy.apk`,
   `source.json`, and the four desktop apps). Until #2-#4 add those builds, a release run builds
   and then refuses to publish; the pull request dry run reports what's still missing.

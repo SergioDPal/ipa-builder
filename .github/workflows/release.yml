@@ -2,9 +2,11 @@ name: Release
 
 # Publishes ONE public GitHub Release with fixed asset names, so Temufy's setup wizard can always
 # link to releases/latest/download/<file>. Started by hand only, by the repository owner, from
-# main. The build (release-build.yml) only reads; the publish job is the only one that can write,
-# runs after every build succeeded, and one at a time across all refs. scripts/release/publish.mjs
-# creates a draft, uploads and verifies every file, and only then makes it the latest release.
+# main. The build (release-build.yml) only reads; the publish job is the only one that can write
+# and runs after every build succeeded. scripts/release/publish.mjs creates a draft, uploads and
+# verifies every file, publishes it as latest and reads the result back. The run number is each
+# release's identity: a run older than the newest published release never publishes, whatever
+# order runs finish in. Going back to an older release is a manual step (see README).
 #
 # Temporary gate: publish.mjs requires the full file set (ipa, apk, source.json, desktop apps).
 # Until ipa-builder #2-#4 add those builds, a run builds everything and then refuses to publish.
@@ -19,6 +21,13 @@ on:
 
 permissions:
   contents: read
+
+# The whole workflow runs one at a time across all refs; a queued run waits instead of cancelling
+# the running one. GitHub keeps only the newest queued run, and publish.mjs refuses stale runs, so
+# queue order never decides which release is latest.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   authorize:
@@ -54,10 +63,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
-    # One publication at a time, whatever the ref; a queued run waits instead of cancelling.
-    concurrency:
-      group: release-publish
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
