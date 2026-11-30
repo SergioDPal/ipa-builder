@@ -52,8 +52,11 @@ jobs:
     uses: ./.github/workflows/release-build.yml
     with:
       temufy_ref: ${{ inputs.ref }}
+      android: true
+      require_signing_pin: true
     secrets:
       CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
 
   publish:
     name: Publish the release

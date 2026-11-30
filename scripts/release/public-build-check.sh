@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Public builds are for people who run their own Temufy backend, so no Worker URL may be baked in.
+#
+#   public-build-check.sh preflight <Temufy checkout>
+#       Before building: EXPO_PUBLIC_API_BASE_URL must be empty, and the checkout must not have
+#       an env file Expo would load (.env, .env.local, .env.<mode>...; .env.example is a template).
+#   public-build-check.sh built <Temufy.ipa | Temufy.apk>
+#       After building: unzips the app and searches every file for PERSONAL_URL (the repo
+#       variable build-ipa.yml uses for the personal build). The value is never printed.
+set -euo pipefail
+
+case "${1:-}" in
+  preflight)
+    dir="${2:?usage: public-build-check.sh preflight <Temufy checkout>}"
+    if [ -n "${EXPO_PUBLIC_API_BASE_URL:-}" ]; then
+      echo "::error::Public builds must not contain a Worker URL (EXPO_PUBLIC_API_BASE_URL must be empty)."
+      exit 1
+    fi
+    for file in "$dir"/.env "$dir"/.env.*; do
+      [ -e "$file" ] || continue
+      [ "$(basename "$file")" = ".env.example" ] && continue
+      echo "::error::The Temufy checkout contains $(basename "$file"); public builds must not read one."
+      exit 1
+    done
+    echo "No Worker URL configured: users enter their own."
+    ;;
+  built)
+    app="${2:?usage: public-build-check.sh built <Temufy.ipa | Temufy.apk>}"
+    if [ ! -s "$app" ]; then
+      echo "::error::$app is missing or empty."
+      exit 1
+    fi
+    if [ -z "${PERSONAL_URL:-}" ]; then
+      echo "No personal Worker URL variable set: nothing to search for."
+      exit 0
+    fi
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    unzip -q "$app" -d "$work"
+    if grep -rqaF -- "$PERSONAL_URL" "$work"; then
+      echo "::error::$(basename "$app") contains the personal Worker URL."
+      exit 1
+    fi
+    echo "The personal Worker URL isn't in $(basename "$app")."
+    ;;
+  *)
+    echo "usage: public-build-check.sh preflight <Temufy checkout> | built <Temufy.ipa | Temufy.apk>" >&2
+    exit 2
+    ;;
+esac

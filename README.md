@@ -150,15 +150,27 @@ has the same fixed file names and always contains all of them.
   `source.json`, and the four desktop apps). Until #2-#4 add those builds, a release run builds
   and then refuses to publish; the pull request dry run reports what's still missing.
 - **No Worker URL:** public builds are for people running their own Temufy backend, so
-  `EXPO_PUBLIC_API_BASE_URL` is forced empty and the app is searched for the personal URL from
-  the repo variable. The personal build with that URL is still `build-ipa.yml`.
+  `scripts/release/public-build-check.sh` checks that no URL is configured before building and
+  searches every built app (`.ipa` and `.apk`) for the personal URL from the repo variable. The
+  personal build with that URL is still `build-ipa.yml`.
+- **Android (`Temufy.apk`)** is built on EAS from GitHub Actions with Temufy's `release` profile
+  (an internal `.apk` with a new `versionCode` every build), using the `EXPO_TOKEN` secret and a
+  pinned `eas-cli`. It keeps the EAS signing key, so it installs over earlier EAS-built Temufy.
+  `scripts/release/android-check.sh` checks the pin before the EAS build (so a missing or malformed
+  pin doesn't use up a build), then the package, a positive `versionCode`, and that the APK is
+  signed with the key in the **`ANDROID_SIGNING_CERT_SHA256`** repo variable (Settings → Secrets and variables →
+  Actions → Variables). Release runs fail without it; set it to the SHA-256 fingerprint of the
+  Android keystore shown on expo.dev (project → Credentials → Android), which the check also prints.
+  Each Android build uses one build from the Expo plan's quota, so pull request checks only build
+  it when the PR has the **`eas-build`** label. The `release` profile must be on the Temufy ref
+  you build (`main` by default).
 - **Hand-uploaded files:** `Temufy-Auto-Refresh.shortcut` on the current latest release is
   copied to the new one and checked against GitHub's size and digest. Any error looking it up
   stops the run, so it's never silently dropped.
 - **Tokens:** `CROSS_REPO_TOKEN` should be a fine-grained token limited to `SergioDPal/Temufy`
   with **Contents: Read-only**. Checkouts don't keep it on disk (`persist-credentials: false`).
   Publishing uses the workflow's own token, with write access only in the publish job.
-- Tests: `node --test "scripts/release/*.test.mjs"`.
+- Tests: `node --test "scripts/release/*.test.mjs"` (the publish script and the build checks).
 
 ## 💡 Good to know
 
