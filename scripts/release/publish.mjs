@@ -8,8 +8,10 @@
 //   3. If this run's tag is already published (an earlier attempt of the same run succeeded),
 //      confirm it matches and stop; a published release is never deleted or changed. Refuse stale
 //      runs: the run number is the release's identity, and a run older than the newest published
-//      release never publishes, whatever order the runs finished in. Refuse a bare git tag;
-//      delete an unfinished draft with this tag left by an earlier attempt.
+//      release never publishes, whatever order the runs finished in. Refuse a version that isn't
+//      higher than every published one: SideStore only offers an update when the version (x.y.z)
+//      goes up, and the build number (the run number) only breaks ties on its beta channels.
+//      Refuse a bare git tag; delete an unfinished draft with this tag left by an earlier attempt.
 //   4. Create a draft, upload every file, check names, sizes and states on GitHub, and check
 //      again that no newer release was published meanwhile.
 //   5. Publish the draft as latest, then read the release back to learn what actually happened:
@@ -29,12 +31,14 @@ import { parseArgs } from "node:util";
 export const SHORTCUT = "Temufy-Auto-Refresh.shortcut";
 
 // Every public release must contain all of these: the setup wizard links to each one under
-// releases/latest/download/. Temporary gate: until #2 (apk), #3 (source.json) and #4 (desktop)
-// add their builds, publishing fails here on purpose; the dry run reports what's still missing.
+// releases/latest/download/ (source.json links to the .ipa and icon of its own release). Temporary
+// gate: until #4 (desktop) adds its builds, publishing fails here on purpose; the dry run reports
+// what's still missing.
 export const REQUIRED_ASSETS = Object.freeze([
   "Temufy.ipa",
   "Temufy.apk",
   "source.json",
+  "Temufy-icon.png",
   "Temufy-Setup-Windows.exe",
   "Temufy-Setup-macOS-arm64.dmg",
   "Temufy-Setup-macOS-x64.dmg",
@@ -48,6 +52,33 @@ export function runNumberOf(tag) {
   const match = RUN_TAG.exec(tag ?? "");
   return match ? Number(match[1]) : null;
 }
+
+// The x.y.z at the start of a release tag (v<x.y.z>-<run number>), as numbers.
+const VERSION_TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-\d+$/;
+export function versionOfTag(tag) {
+  const match = VERSION_TAG.exec(tag ?? "");
+  return match ? match.slice(1, 4).map(Number) : null;
+}
+
+export function compareVersions(a, b) {
+  for (let index = 0; index < 3; index += 1) if (a[index] !== b[index]) return a[index] - b[index];
+  return 0;
+}
+
+// Published releases whose version is the same as or higher than this one. Tags that don't carry
+// an x.y.z (made by hand) aren't compared.
+export function notOlderPublished(releases, version, exceptTag) {
+  return releases
+    .filter((release) => !release.draft && release.tag_name !== exceptTag)
+    .filter((release) => {
+      const published = versionOfTag(release.tag_name);
+      return published !== null && compareVersions(published, version) >= 0;
+    })
+    .map((release) => release.tag_name);
+}
+
+const notNewerMessage = (version, tags) =>
+  `SideStore only offers an update when the version goes up, and ${tags.join(", ")} already has version ${version.join(".")} or higher. Raise "version" in Temufy's app.json, then start a new run.`;
 
 // The publish request's outcome couldn't be confirmed either way.
 export class UnknownOutcomeError extends Error {}
@@ -168,6 +199,8 @@ function newerPublished(releases, runNumber) {
 export async function publishRelease({ api, dir, tag, target, name, body, required = REQUIRED_ASSETS, optional = OPTIONAL_ASSETS, log = console.log }) {
   const runNumber = runNumberOf(tag);
   if (runNumber === null) throw new Error(`${tag} doesn't end with a run number (v<version>-<run number>).`);
+  const version = versionOfTag(tag);
+  if (version === null) throw new Error(`${tag} doesn't start with an x.y.z version (v<x.y.z>-<run number>).`);
   const assets = await localAssets(dir);
   const problems = checkAssets(assets, { required, optional });
   if (problems.missing.length + problems.empty.length + problems.unexpected.length > 0) {
@@ -187,6 +220,8 @@ export async function publishRelease({ api, dir, tag, target, name, body, requir
   }
   const newer = newerPublished(releases, runNumber);
   if (newer.length > 0) throw new Error(`Not publishing ${tag}: a newer run already published ${newer.join(", ")}. Older runs never replace newer releases.`);
+  const notOlder = notOlderPublished(releases, version, tag);
+  if (notOlder.length > 0) throw new Error(`Not publishing ${tag}: ${notNewerMessage(version, notOlder)}`);
   if (!existing && await api.tagExists(tag)) throw new Error(`The tag ${tag} already exists without a release. Start a new run for a new release.`);
   if (existing) {
     log(`Deleting the unfinished draft ${tag} left by an earlier attempt.`);
@@ -201,8 +236,11 @@ export async function publishRelease({ api, dir, tag, target, name, body, requir
   }
   const mismatches = assetMismatches(assets, await api.listAssets(draft.id));
   if (mismatches.length > 0) throw new Error(`The draft ${tag} doesn't match the built files (${mismatches.join(", ")}); not publishing.`);
-  const newerNow = newerPublished(await api.listReleases(), runNumber);
+  const releasesNow = await api.listReleases();
+  const newerNow = newerPublished(releasesNow, runNumber);
   if (newerNow.length > 0) throw new Error(`Not publishing ${tag}: a newer run published ${newerNow.join(", ")} meanwhile. The draft stays unpublished.`);
+  const notOlderNow = notOlderPublished(releasesNow, version, tag);
+  if (notOlderNow.length > 0) throw new Error(`Not publishing ${tag}: ${notNewerMessage(version, notOlderNow)} The draft stays unpublished.`);
 
   return publishDraft({ api, draft, tag, assets, log });
 }
@@ -240,8 +278,15 @@ async function publishDraft({ api, draft, tag, assets, log }) {
 }
 
 // Read-only: what a real run would do with these files, without writing to GitHub.
-export async function dryRun({ api, dir, tag, required = REQUIRED_ASSETS, optional = OPTIONAL_ASSETS, log = console.log }) {
+export async function dryRun({ api, dir, tag, version, required = REQUIRED_ASSETS, optional = OPTIONAL_ASSETS, log = console.log }) {
   await carryOverShortcut({ api, dir, log });
+  if (version !== undefined) {
+    // Reported, not failed: between releases Temufy's version is normally the published one.
+    const parsed = versionOfTag(`v${version}-0`);
+    if (parsed === null) throw new Error(`Temufy's version ${version} isn't x.y.z; SideStore couldn't order releases.`);
+    const notOlder = notOlderPublished(await api.listReleases(), parsed, null);
+    if (notOlder.length > 0) log(`A real run would refuse to publish: ${notNewerMessage(parsed, notOlder)}`);
+  }
   const assets = await localAssets(dir);
   const { missing, empty, unexpected } = checkAssets(assets, { required, optional });
   if (empty.length > 0 || unexpected.length > 0) throw new Error(`The build produced ${describe({ missing: [], empty, unexpected })}.`);
@@ -275,9 +320,10 @@ async function main() {
   const api = createGitHubApi({ token: process.env.GH_TOKEN, repo: process.env.GITHUB_REPOSITORY });
   const dir = resolve(values.dir);
   if (values["dry-run"]) {
-    await dryRun({ api, dir, tag: values.tag });
+    await dryRun({ api, dir, tag: values.tag, version: values.version });
     return;
   }
+  if (!values.tag.startsWith(`v${values.version}-`)) throw new Error(`--tag must start with v${values.version}- (the Temufy version being published).`);
   await carryOverShortcut({ api, dir });
   const runNumber = runNumberOf(values.tag);
   if (runNumber === null || String(runNumber) !== process.env.GITHUB_RUN_NUMBER) throw new Error(`--tag must end with this run's number (GITHUB_RUN_NUMBER ${process.env.GITHUB_RUN_NUMBER}).`);

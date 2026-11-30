@@ -54,6 +54,7 @@ jobs:
       temufy_ref: ${{ inputs.ref }}
       android: true
       require_signing_pin: true
+      build_number: ${{ github.run_number }}
     secrets:
       CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
@@ -80,6 +81,21 @@ jobs:
           pattern: release-*
           path: assets
           merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: meta-ios
+          path: meta
+
+      # source.json links to this release's own Temufy.ipa and icon, so it's built here, where
+      # the tag is known, and validated before anything is published.
+      - name: Build source.json
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: >-
+          node scripts/release/source.mjs --info meta/ios-info.json --ipa assets/Temufy.ipa
+          --tag "v${VERSION}-${GITHUB_RUN_NUMBER}" --version "$VERSION" --build "$GITHUB_RUN_NUMBER"
+          --out assets/source.json
 
       - name: Publish
         env:

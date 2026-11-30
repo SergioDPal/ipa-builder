@@ -143,12 +143,26 @@ has the same fixed file names and always contains all of them.
   notes record the full Temufy commit. The release workflow runs one at a time across all refs,
   and a run older than the newest published release refuses to publish, so a slow old run can't
   replace a newer release.
+- **Every release needs a higher Temufy version.** SideStore only offers an update when the
+  app's version (`x.y.z`, the `version` in Temufy's `app.json`) is higher than the installed one;
+  a higher build number alone isn't offered on its stable channel. So before each release, raise
+  `version` in Temufy's `app.json` (for example `1.0.0` → `1.0.1`), even when only another
+  platform changed. A run whose version isn't higher than every published release refuses to
+  publish, and the pull request dry run reports when that would happen. The iOS build number
+  (`CFBundleVersion`) is the release run's number: higher for each new run, the same on a re-run.
 - **Going back to an older release** is a separate, manual operation: on the Releases page, edit
-  the older release and tick **Set as the latest release**. To ship older Temufy code as a new
-  release instead, run the workflow with that Temufy ref: it gets a new, higher run number.
+  the older release and tick **Set as the latest release**. SideStore won't offer it to iPhones
+  that already have a newer version. To ship older Temufy code as a new release instead, build it
+  from a Temufy branch whose `app.json` has a higher version than any published release.
+- **SideStore source (`source.json`):** built in the publish step from the details of the built
+  app (`scripts/release/ios-info.sh` reads its `Info.plist` and entitlements on the macOS runner),
+  in AltStore's source format, which SideStore reads. It links to this release's own `Temufy.ipa`
+  and `Temufy-icon.png` (Temufy's app icon), and `scripts/release/source.mjs` validates it before
+  anything is published. iPhone users add `releases/latest/download/source.json` in SideStore once.
 - **Temporary gate:** the required file list is the full set (`Temufy.ipa`, `Temufy.apk`,
-  `source.json`, and the four desktop apps). Until #2-#4 add those builds, a release run builds
-  and then refuses to publish; the pull request dry run reports what's still missing.
+  `source.json`, `Temufy-icon.png`, and the four desktop apps). Until #4 adds the desktop builds,
+  a release run builds and then refuses to publish; the pull request dry run reports what's
+  still missing.
 - **No Worker URL:** public builds are for people running their own Temufy backend, so
   `scripts/release/public-build-check.sh` checks that no URL is configured before building and
   searches every built app (`.ipa` and `.apk`) for the personal URL from the repo variable. The
@@ -170,7 +184,8 @@ has the same fixed file names and always contains all of them.
 - **Tokens:** `CROSS_REPO_TOKEN` should be a fine-grained token limited to `SergioDPal/Temufy`
   with **Contents: Read-only**. Checkouts don't keep it on disk (`persist-credentials: false`).
   Publishing uses the workflow's own token, with write access only in the publish job.
-- Tests: `node --test "scripts/release/*.test.mjs"` (the publish script and the build checks).
+- Tests: `node --test "scripts/release/*.test.mjs"` (the publish script, the build checks and the
+  SideStore source).
 
 ## 💡 Good to know
 

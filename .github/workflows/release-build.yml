@@ -12,6 +12,14 @@ name: Release build
 # Android is built by EAS (Temufy's "release" profile), so it keeps the EAS signing key and gets
 # a new versionCode every build; scripts/release/android-check.sh verifies the package and the
 # signing key against the ANDROID_SIGNING_CERT_SHA256 repo variable.
+#
+# The iOS job also saves the app's details (meta-ios artifact, not a release file) so the publish
+# step can build source.json, the SideStore source, with this release's own download links.
+#
+# The iOS build number (CFBundleVersion) is the caller's run number, set as Temufy's
+# expo.ios.buildNumber before prebuild: each new release run is a higher number, and a re-run of
+# the same run keeps it. SideStore needs a higher x.y.z version for an update (publish.mjs checks
+# that); the build number is what tells two builds of one version apart.
 
 on:
   workflow_call:
@@ -28,6 +36,10 @@ on:
         description: "Fail if ANDROID_SIGNING_CERT_SHA256 isn't set (release runs)"
         type: boolean
         default: false
+      build_number:
+        description: "iOS build number (CFBundleVersion): the calling workflow's run number"
+        type: string
+        required: true
     secrets:
       CROSS_REPO_TOKEN:
         description: "Read-only token for SergioDPal/Temufy (Contents: read)"
@@ -82,6 +94,7 @@ jobs:
     env:
       EXPO_PUBLIC_API_BASE_URL: ""
       TEMUFY_SHA: ${{ needs.resolve.outputs.sha }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
     steps:
       - name: Check out the release scripts
         uses: actions/checkout@v4
@@ -118,6 +131,22 @@ jobs:
       - name: Install JS dependencies
         working-directory: target
         run: npm ci
+
+      # Only this checkout's app.json changes; Temufy's repository is never written to.
+      - name: Set the iOS build number
+        working-directory: target
+        run: |
+          if ! [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The build number must be a positive whole number (got '$BUILD_NUMBER')."
+            exit 1
+          fi
+          node -e '
+            const fs = require("fs");
+            const config = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            config.expo.ios = { ...config.expo.ios, buildNumber: process.env.BUILD_NUMBER };
+            fs.writeFileSync("app.json", JSON.stringify(config, null, 2) + "\n");
+          '
+          echo "Building iOS build $BUILD_NUMBER of Temufy $(node -p "require('./app.json').expo.version")."
 
       - name: Prebuild native iOS project
         working-directory: target
@@ -167,10 +196,33 @@ jobs:
           PERSONAL_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL }}
         run: tools/scripts/release/public-build-check.sh built target/build/Temufy.ipa
 
+      # For source.json (built in the publish step, where the release tag is known): the app's
+      # identity, version, privacy texts and entitlements from the built app, plus its icon.
+      - name: Read the app's details for the SideStore source
+        working-directory: target
+        run: |
+          mkdir -p build/meta
+          ../tools/scripts/release/ios-info.sh build/Payload/*.app build/meta/ios-info.json
+          icon="$(node -p "require('./app.json').expo.icon || ''")"
+          if [ -z "$icon" ] || [ "$(head -c 8 "$icon" | od -An -tx1 | tr -d ' \n')" != "89504e470d0a1a0a" ]; then
+            echo "::error::app.json's expo.icon must be a PNG for the source's icon (got ${icon:-nothing})."
+            exit 1
+          fi
+          cp "$icon" build/Temufy-icon.png
+
       - uses: actions/upload-artifact@v4
         with:
           name: release-ios
-          path: target/build/Temufy.ipa
+          path: |
+            target/build/Temufy.ipa
+            target/build/Temufy-icon.png
+          retention-days: 1
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meta-ios
+          path: target/build/meta/ios-info.json
           retention-days: 1
           if-no-files-found: error
 
