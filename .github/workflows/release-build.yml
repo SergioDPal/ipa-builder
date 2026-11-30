@@ -192,6 +192,14 @@ jobs:
           persist-credentials: false
           path: tools
 
+      # Before anything uses an EAS build: a malformed pin, or a missing one in release runs,
+      # fails here instead of after the build.
+      - name: Check the signing key pin
+        env:
+          EXPECTED_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          REQUIRE_PIN: ${{ inputs.require_signing_pin }}
+        run: tools/scripts/release/android-check.sh pin
+
       - name: Check out Temufy at the resolved commit
         uses: actions/checkout@v4
         with:
@@ -258,7 +266,7 @@ jobs:
         env:
           EXPECTED_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
           REQUIRE_PIN: ${{ inputs.require_signing_pin }}
-        run: tools/scripts/release/android-check.sh "$RUNNER_TEMP/android/Temufy.apk"
+        run: tools/scripts/release/android-check.sh apk "$RUNNER_TEMP/android/Temufy.apk"
 
       - name: Check the app doesn't contain the personal Worker URL
         env:

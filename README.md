@@ -156,8 +156,9 @@ has the same fixed file names and always contains all of them.
 - **Android (`Temufy.apk`)** is built on EAS from GitHub Actions with Temufy's `release` profile
   (an internal `.apk` with a new `versionCode` every build), using the `EXPO_TOKEN` secret and a
   pinned `eas-cli`. It keeps the EAS signing key, so it installs over earlier EAS-built Temufy.
-  `scripts/release/android-check.sh` checks the package and that the APK is signed with the key in
-  the **`ANDROID_SIGNING_CERT_SHA256`** repo variable (Settings → Secrets and variables →
+  `scripts/release/android-check.sh` checks the pin before the EAS build (so a missing or malformed
+  pin doesn't use up a build), then the package, a positive `versionCode`, and that the APK is
+  signed with the key in the **`ANDROID_SIGNING_CERT_SHA256`** repo variable (Settings → Secrets and variables →
   Actions → Variables). Release runs fail without it; set it to the SHA-256 fingerprint of the
   Android keystore shown on expo.dev (project → Credentials → Android), which the check also prints.
   Each Android build uses one build from the Expo plan's quota, so pull request checks only build

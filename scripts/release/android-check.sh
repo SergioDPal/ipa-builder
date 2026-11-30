@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Checks Temufy.apk before it's released: the right app, a valid signature, and the expected
-# signing key. A different key would stop the APK from installing over earlier releases.
+# Checks Temufy.apk before it's released: the right app, a positive versionCode, a valid
+# signature, and the expected signing key. A different key would stop the APK from installing
+# over earlier releases.
 #
-#   android-check.sh <Temufy.apk>
+#   android-check.sh pin           Before the EAS build: validate the pinned fingerprint, so a
+#                                  missing (strict) or malformed pin fails without using an EAS
+#                                  build from the quota.
+#   android-check.sh apk <file>    After the build: check the APK against the pin.
 #
 # Env:
 #   EXPECTED_CERT_SHA256  the signing certificate's SHA-256 (repo variable
@@ -11,8 +15,45 @@
 #   APKSIGNER, AAPT2      tool paths (default: newest Android build-tools under ANDROID_HOME)
 set -euo pipefail
 
-apk="${1:?usage: android-check.sh <Temufy.apk>}"
 PACKAGE="com.sergiodpsteam.temufy"
+USAGE="usage: android-check.sh pin | apk <Temufy.apk>"
+
+# Prints the normalized pin (64 lowercase hex characters), or nothing when it's optional and
+# unset. Fails on a malformed pin in every mode, and on a missing one when REQUIRE_PIN=true.
+pinned_fingerprint() {
+  local pin
+  pin="$(printf '%s' "${EXPECTED_CERT_SHA256:-}" | tr -d ': \t\r\n' | tr 'A-F' 'a-f')"
+  if [ -z "$pin" ]; then
+    local message="ANDROID_SIGNING_CERT_SHA256 isn't set, so the signing key isn't checked. Set it to your EAS keystore's SHA-256 fingerprint (eas credentials, Android)."
+    if [ "${REQUIRE_PIN:-false}" = "true" ]; then
+      echo "::error::$message" >&2
+      return 1
+    fi
+    echo "::warning::$message" >&2
+    return 0
+  fi
+  if ! printf '%s' "$pin" | grep -Eq '^[0-9a-f]{64}$'; then
+    echo "::error::ANDROID_SIGNING_CERT_SHA256 isn't a SHA-256 fingerprint (64 hex characters, colons allowed)." >&2
+    return 1
+  fi
+  printf '%s' "$pin"
+}
+
+case "${1:-}" in
+  pin)
+    pin="$(pinned_fingerprint)"
+    if [ -n "$pin" ]; then echo "The signing key pin is a valid SHA-256 fingerprint."; fi
+    exit 0
+    ;;
+  apk)
+    apk="${2:?$USAGE}"
+    ;;
+  *)
+    echo "$USAGE" >&2
+    exit 2
+    ;;
+esac
+expected="$(pinned_fingerprint)"
 
 build_tools() {
   ls -d "${ANDROID_HOME:?ANDROID_HOME is not set}"/build-tools/* | sort -V | tail -n1
@@ -22,10 +63,15 @@ aapt2="${AAPT2:-$(build_tools)/aapt2}"
 
 badging="$("$aapt2" dump badging "$apk")"
 package="$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
-version_code="$(printf '%s\n' "$badging" | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")"
+version_code="$(printf '%s\n' "$badging" | sed -n "s/^package: .*versionCode='\([^']*\)'.*/\1/p")"
 version_name="$(printf '%s\n' "$badging" | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")"
 if [ "$package" != "$PACKAGE" ]; then
   echo "::error::$(basename "$apk") is ${package:-not an app package}, expected $PACKAGE."
+  exit 1
+fi
+# Android installs an update only over a lower versionCode; it must be a positive integer.
+if ! printf '%s' "$version_code" | grep -Eq '^[1-9][0-9]*$'; then
+  echo "::error::$(basename "$apk") has no valid versionCode (${version_code:-missing}); it must be a positive integer."
   exit 1
 fi
 
@@ -52,14 +98,8 @@ fi
 digest="$digests"
 echo "$(basename "$apk"): $package $version_name (versionCode $version_code), signing certificate SHA-256 $digest"
 
-expected="$(printf '%s' "${EXPECTED_CERT_SHA256:-}" | tr -d ': ' | tr 'A-F' 'a-f')"
 if [ -z "$expected" ]; then
-  message="ANDROID_SIGNING_CERT_SHA256 isn't set, so the signing key wasn't checked. Set it to the fingerprint above once you've confirmed it's your EAS keystore."
-  if [ "${REQUIRE_PIN:-false}" = "true" ]; then
-    echo "::error::$message"
-    exit 1
-  fi
-  echo "::warning::$message"
+  echo "No signing key pin set (optional here): fingerprint not compared."
   exit 0
 fi
 if [ "$digest" != "$expected" ]; then

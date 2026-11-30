@@ -93,7 +93,7 @@ const colons = DIGEST.toUpperCase().match(/../g).join(":");
 test("android: the expected key passes, whatever the fingerprint's format", async (t) => {
   const tools = await androidTools(t, { badging: BADGING, certs: CERTS });
   for (const expected of [DIGEST, colons]) {
-    const result = run("android-check.sh", ["Temufy.apk"], { ...tools, EXPECTED_CERT_SHA256: expected, REQUIRE_PIN: "true" });
+    const result = run("android-check.sh", ["apk", "Temufy.apk"], { ...tools, EXPECTED_CERT_SHA256: expected, REQUIRE_PIN: "true" });
     assert.equal(result.code, 0, result.out);
     assert.match(result.out, /com\.sergiodpsteam\.temufy 1\.0\.0 \(versionCode 7\)/);
     assert.match(result.out, /Signed with the expected key/);
@@ -102,36 +102,36 @@ test("android: the expected key passes, whatever the fingerprint's format", asyn
 
 test("android: a different key fails", async (t) => {
   const tools = await androidTools(t, { badging: BADGING, certs: CERTS });
-  const result = run("android-check.sh", ["Temufy.apk"], { ...tools, EXPECTED_CERT_SHA256: "ef".repeat(32) });
+  const result = run("android-check.sh", ["apk", "Temufy.apk"], { ...tools, EXPECTED_CERT_SHA256: "ef".repeat(32) });
   assert.equal(result.code, 1);
   assert.match(result.out, /signed with a different key/);
 });
 
 test("android: no pinned key fails release runs and only warns elsewhere", async (t) => {
   const tools = await androidTools(t, { badging: BADGING, certs: CERTS });
-  const strict = run("android-check.sh", ["Temufy.apk"], { ...tools, REQUIRE_PIN: "true" });
+  const strict = run("android-check.sh", ["apk", "Temufy.apk"], { ...tools, REQUIRE_PIN: "true" });
   assert.equal(strict.code, 1);
   assert.match(strict.out, /::error::ANDROID_SIGNING_CERT_SHA256 isn't set/);
-  const relaxed = run("android-check.sh", ["Temufy.apk"], tools);
+  const relaxed = run("android-check.sh", ["apk", "Temufy.apk"], tools);
   assert.equal(relaxed.code, 0);
   assert.match(relaxed.out, /::warning::ANDROID_SIGNING_CERT_SHA256 isn't set/);
 });
 
 test("android: wrong package, an invalid signature or several signers fail", async (t) => {
   const other = await androidTools(t, { badging: BADGING.replace("com.sergiodpsteam.temufy", "com.example.other"), certs: CERTS });
-  assert.match(run("android-check.sh", ["Temufy.apk"], { ...other, EXPECTED_CERT_SHA256: DIGEST }).out, /is com\.example\.other, expected com\.sergiodpsteam\.temufy/);
+  assert.match(run("android-check.sh", ["apk", "Temufy.apk"], { ...other, EXPECTED_CERT_SHA256: DIGEST }).out, /is com\.example\.other, expected com\.sergiodpsteam\.temufy/);
   const invalid = await androidTools(t, { badging: BADGING, verifyFails: true });
-  const rejected = run("android-check.sh", ["Temufy.apk"], { ...invalid, EXPECTED_CERT_SHA256: DIGEST });
+  const rejected = run("android-check.sh", ["apk", "Temufy.apk"], { ...invalid, EXPECTED_CERT_SHA256: DIGEST });
   assert.equal(rejected.code, 1);
   assert.match(rejected.out, /apksigner rejected the signature of Temufy\.apk:\n {2}DOES NOT VERIFY/);
   const two = await androidTools(t, { badging: BADGING, certs: `${CERTS}\nSigner #2 certificate SHA-256 digest: ${"ef".repeat(32)}` });
-  const twoResult = run("android-check.sh", ["Temufy.apk"], { ...two, EXPECTED_CERT_SHA256: DIGEST });
+  const twoResult = run("android-check.sh", ["apk", "Temufy.apk"], { ...two, EXPECTED_CERT_SHA256: DIGEST });
   assert.match(twoResult.out, /Expected exactly one signing key in Temufy\.apk, found 2/);
 });
 
 test("android: reads apksigner's output from stderr, with colons, and shows it", async (t) => {
   const tools = await androidTools(t, { badging: BADGING, certs: CERTS.replace(DIGEST, colons), toStderr: true });
-  const result = run("android-check.sh", ["Temufy.apk"], { ...tools, EXPECTED_CERT_SHA256: DIGEST, REQUIRE_PIN: "true" });
+  const result = run("android-check.sh", ["apk", "Temufy.apk"], { ...tools, EXPECTED_CERT_SHA256: DIGEST, REQUIRE_PIN: "true" });
   assert.equal(result.code, 0, result.out);
   assert.match(result.out, /apksigner certificate lines:\n {2}Signer #1 certificate DN: CN=Android/);
   assert.ok(!result.out.includes("loadLibrary"), "Java warnings are filtered out");
@@ -140,13 +140,69 @@ test("android: reads apksigner's output from stderr, with colons, and shows it",
 test("android: the same key listed once per signature scheme counts once; a source stamp is ignored", async (t) => {
   const perScheme = `${CERTS}\nSigner (minSdkVersion=28) certificate SHA-256 digest: ${DIGEST}\nSource Stamp Signer certificate SHA-256 digest: ${"ef".repeat(32)}`;
   const tools = await androidTools(t, { badging: BADGING, certs: perScheme });
-  const result = run("android-check.sh", ["Temufy.apk"], { ...tools, EXPECTED_CERT_SHA256: DIGEST, REQUIRE_PIN: "true" });
+  const result = run("android-check.sh", ["apk", "Temufy.apk"], { ...tools, EXPECTED_CERT_SHA256: DIGEST, REQUIRE_PIN: "true" });
   assert.equal(result.code, 0, result.out);
 });
 
 test("android: output with no recognisable key fails and shows what apksigner printed", async (t) => {
   const tools = await androidTools(t, { badging: BADGING, certs: "Verifies\nSomething unexpected" });
-  const result = run("android-check.sh", ["Temufy.apk"], { ...tools, EXPECTED_CERT_SHA256: DIGEST });
+  const result = run("android-check.sh", ["apk", "Temufy.apk"], { ...tools, EXPECTED_CERT_SHA256: DIGEST });
   assert.equal(result.code, 1);
   assert.match(result.out, /found 0\. apksigner said:\n {2}Verifies\n {2}Something unexpected/);
+});
+
+test("android pin: a valid fingerprint passes before the build, plain or with colons", () => {
+  for (const pin of [DIGEST, colons, ` ${colons.toLowerCase()} `]) {
+    const result = run("android-check.sh", ["pin"], { EXPECTED_CERT_SHA256: pin, REQUIRE_PIN: "true" });
+    assert.equal(result.code, 0, result.out);
+    assert.match(result.out, /pin is a valid SHA-256 fingerprint/);
+  }
+});
+
+test("android pin: missing fails release runs early and only warns in optional mode", () => {
+  const strict = run("android-check.sh", ["pin"], { REQUIRE_PIN: "true" });
+  assert.equal(strict.code, 1);
+  assert.match(strict.out, /::error::ANDROID_SIGNING_CERT_SHA256 isn't set/);
+  const optional = run("android-check.sh", ["pin"], {});
+  assert.equal(optional.code, 0, optional.out);
+  assert.match(optional.out, /::warning::ANDROID_SIGNING_CERT_SHA256 isn't set/);
+});
+
+test("android pin: a malformed fingerprint fails in both modes, before and after the build", async (t) => {
+  for (const pin of ["abc", DIGEST.slice(1), "zz".repeat(32), `${DIGEST}00`]) {
+    for (const requirePin of ["true", "false"]) {
+      const result = run("android-check.sh", ["pin"], { EXPECTED_CERT_SHA256: pin, REQUIRE_PIN: requirePin });
+      assert.equal(result.code, 1, `${pin} ${requirePin}`);
+      assert.match(result.out, /isn't a SHA-256 fingerprint/);
+    }
+  }
+  // After the build too, without even looking at the APK.
+  const dir = await temp(t);
+  const marker = join(dir, "aapt2-ran");
+  const aapt2 = join(dir, "aapt2");
+  await writeFile(aapt2, `#!/usr/bin/env bash\ntouch "${marker}"\n`);
+  await chmod(aapt2, 0o755);
+  const result = run("android-check.sh", ["apk", "Temufy.apk"], { AAPT2: aapt2, APKSIGNER: aapt2, EXPECTED_CERT_SHA256: "abc" });
+  assert.equal(result.code, 1);
+  assert.equal(spawnSync("test", ["-e", marker]).status, 1, "the APK wasn't inspected");
+});
+
+test("android: a missing, non-numeric or zero versionCode fails", async (t) => {
+  for (const badging of [
+    "package: name='com.sergiodpsteam.temufy' versionName='1.0.0'",
+    BADGING.replace("versionCode='7'", "versionCode='abc'"),
+    BADGING.replace("versionCode='7'", "versionCode='0'"),
+    BADGING.replace("versionCode='7'", "versionCode=''"),
+  ]) {
+    const tools = await androidTools(t, { badging, certs: CERTS });
+    const result = run("android-check.sh", ["apk", "Temufy.apk"], { ...tools, EXPECTED_CERT_SHA256: DIGEST, REQUIRE_PIN: "true" });
+    assert.equal(result.code, 1, badging);
+    assert.match(result.out, /has no valid versionCode .* must be a positive integer/);
+  }
+});
+
+test("android: no subcommand prints usage", () => {
+  const result = run("android-check.sh", ["Temufy.apk"]);
+  assert.equal(result.code, 2);
+  assert.match(result.out, /usage: android-check\.sh pin \| apk <Temufy\.apk>/);
 });
