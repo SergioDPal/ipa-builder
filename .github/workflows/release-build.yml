@@ -1,0 +1,173 @@
+name: Release build
+
+# Shared by release.yml (publishes) and release-check.yml (pull request dry run). It only reads:
+# it resolves the requested Temufy ref once to a full commit SHA, builds every platform from
+# that exact commit, and uploads the files as release-* artifacts. It never writes to GitHub.
+#
+# Public builds are for people who run their own Temufy backend, so they never contain the
+# maintainer's Worker URL: EXPO_PUBLIC_API_BASE_URL is forced empty and the built app is searched
+# for the personal URL from the repo variable. The personal build with that URL is build-ipa.yml.
+
+on:
+  workflow_call:
+    inputs:
+      temufy_ref:
+        description: "Temufy branch, tag or commit"
+        type: string
+        required: true
+    secrets:
+      CROSS_REPO_TOKEN:
+        description: "Read-only token for SergioDPal/Temufy (Contents: read)"
+        required: true
+    outputs:
+      sha:
+        description: "Full Temufy commit SHA every job built"
+        value: ${{ jobs.resolve.outputs.sha }}
+      version:
+        description: "Temufy app version (app.json)"
+        value: ${{ jobs.resolve.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve the Temufy commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - name: Check out Temufy
+        uses: actions/checkout@v4
+        with:
+          repository: SergioDPal/Temufy
+          ref: ${{ inputs.temufy_ref }}
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          persist-credentials: false
+          path: target
+
+      - name: Record the commit and version
+        id: resolve
+        working-directory: target
+        run: |
+          sha=$(git rev-parse HEAD)
+          version=$(node -p "require('./app.json').expo.version")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building Temufy $version from $sha."
+
+  ios:
+    name: iOS (Temufy.ipa)
+    needs: resolve
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      EXPO_PUBLIC_API_BASE_URL: ""
+      TEMUFY_SHA: ${{ needs.resolve.outputs.sha }}
+    steps:
+      - name: Check out Temufy at the resolved commit
+        uses: actions/checkout@v4
+        with:
+          repository: SergioDPal/Temufy
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          persist-credentials: false
+          path: target
+
+      - name: Confirm the commit
+        working-directory: target
+        run: test "$(git rev-parse HEAD)" = "$TEMUFY_SHA"
+
+      - name: Refuse a Worker URL in the public build
+        run: |
+          if [ -n "$EXPO_PUBLIC_API_BASE_URL" ]; then
+            echo "::error::Public builds must not contain a Worker URL (EXPO_PUBLIC_API_BASE_URL must be empty)."
+            exit 1
+          fi
+          # Expo loads .env, .env.local and .env.<mode>(.local); .env.example is only a template.
+          for file in target/.env target/.env.*; do
+            [ -e "$file" ] || continue
+            [ "$(basename "$file")" = ".env.example" ] && continue
+            echo "::error::The Temufy checkout contains $(basename "$file"); public builds must not read one."
+            exit 1
+          done
+          echo "No Worker URL configured: users enter their own."
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Select latest available Xcode
+        run: |
+          LATEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -n1)
+          sudo xcode-select -s "$LATEST"
+          xcodebuild -version
+
+      - name: Install JS dependencies
+        working-directory: target
+        run: npm ci
+
+      - name: Prebuild native iOS project
+        working-directory: target
+        run: npx expo prebuild --platform ios --non-interactive
+
+      - name: Install CocoaPods dependencies
+        working-directory: target/ios
+        run: pod install
+
+      - name: Find workspace and scheme
+        id: scheme
+        working-directory: target
+        run: |
+          WORKSPACE=$(ls -d ios/*.xcworkspace | head -n1)
+          PROJECT=$(ls -d ios/*.xcodeproj | head -n1)
+          echo "workspace=$WORKSPACE" >> "$GITHUB_OUTPUT"
+          echo "scheme=$(basename "$PROJECT" .xcodeproj)" >> "$GITHUB_OUTPUT"
+
+      - name: Build (unsigned)
+        working-directory: target
+        run: |
+          xcodebuild \
+            -workspace "${{ steps.scheme.outputs.workspace }}" \
+            -scheme "${{ steps.scheme.outputs.scheme }}" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Package Temufy.ipa
+        working-directory: target
+        run: |
+          APP_PATH=$(find build/DerivedData/Build/Products -maxdepth 2 -name "*.app" -type d | head -n1)
+          if [ -z "$APP_PATH" ]; then echo "::error::No .app bundle found in build products"; exit 1; fi
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          (cd build && zip -qr Temufy.ipa Payload)
+
+      # The personal URL (the repo variable used by build-ipa.yml) must not appear anywhere in the
+      # public app. The value is never printed.
+      - name: Check the app doesn't contain the personal Worker URL
+        working-directory: target
+        env:
+          PERSONAL_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL }}
+        run: |
+          if [ -n "$PERSONAL_URL" ] && grep -rqaF "$PERSONAL_URL" build/Payload; then
+            echo "::error::The public app contains the personal Worker URL."
+            exit 1
+          fi
+          echo "The personal Worker URL isn't in the app."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-ios
+          path: target/build/Temufy.ipa
+          retention-days: 1
+          if-no-files-found: error

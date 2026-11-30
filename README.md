@@ -120,6 +120,46 @@ Prefer clicking? Go to the **Actions** tab of your copy of this repo →
 
 When it finishes (~10-15 min), open that run → **Artifacts** → download the `.ipa`.
 
+## 📦 Temufy public releases
+
+Temufy's setup wizard links to `releases/latest/download/<file>` here, so every public release
+has the same fixed file names and always contains all of them.
+
+| Workflow | What it does |
+|---|---|
+| `release-build.yml` | Shared, read-only build. Resolves the Temufy ref **once** to a full commit SHA and builds every platform from it. |
+| `release.yml` | **Actions → Release → Run workflow** (or `gh workflow run release.yml --repo SergioDPal/ipa-builder -f ref=main`). Only the owner, only from `main`. Builds, then publishes. |
+| `release-check.yml` | Pull requests that touch the release: tests, a full build and a dry run. It can't publish. |
+
+- **Publishing is all or nothing.** `scripts/release/publish.mjs` creates a draft, uploads every
+  file, checks names and sizes on GitHub, publishes it as the latest release, and reads the
+  release back to confirm what happened. A failure before publishing leaves an unpublished draft
+  and the previous latest release keeps serving downloads. If the publish request itself fails or
+  its answer is lost, the run reports one of: published after all (success), still a draft
+  (nothing changed), or **unknown** (GitHub couldn't be read back: check the Releases page). A
+  re-run of the same run replaces its own unfinished draft, or confirms the release if an earlier
+  attempt already published it. A published release is never deleted or changed.
+- **Newest wins, by run number.** Tags look like `v<app version>-<run number>`, and the release
+  notes record the full Temufy commit. The release workflow runs one at a time across all refs,
+  and a run older than the newest published release refuses to publish, so a slow old run can't
+  replace a newer release.
+- **Going back to an older release** is a separate, manual operation: on the Releases page, edit
+  the older release and tick **Set as the latest release**. To ship older Temufy code as a new
+  release instead, run the workflow with that Temufy ref: it gets a new, higher run number.
+- **Temporary gate:** the required file list is the full set (`Temufy.ipa`, `Temufy.apk`,
+  `source.json`, and the four desktop apps). Until #2-#4 add those builds, a release run builds
+  and then refuses to publish; the pull request dry run reports what's still missing.
+- **No Worker URL:** public builds are for people running their own Temufy backend, so
+  `EXPO_PUBLIC_API_BASE_URL` is forced empty and the app is searched for the personal URL from
+  the repo variable. The personal build with that URL is still `build-ipa.yml`.
+- **Hand-uploaded files:** `Temufy-Auto-Refresh.shortcut` on the current latest release is
+  copied to the new one and checked against GitHub's size and digest. Any error looking it up
+  stops the run, so it's never silently dropped.
+- **Tokens:** `CROSS_REPO_TOKEN` should be a fine-grained token limited to `SergioDPal/Temufy`
+  with **Contents: Read-only**. Checkouts don't keep it on disk (`persist-credentials: false`).
+  Publishing uses the workflow's own token, with write access only in the publish job.
+- Tests: `node --test "scripts/release/*.test.mjs"`.
+
 ## 💡 Good to know
 
 | | |

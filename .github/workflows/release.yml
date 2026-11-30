@@ -1,0 +1,92 @@
+name: Release
+
+# Publishes ONE public GitHub Release with fixed asset names, so Temufy's setup wizard can always
+# link to releases/latest/download/<file>. Started by hand only, by the repository owner, from
+# main. The build (release-build.yml) only reads; the publish job is the only one that can write
+# and runs after every build succeeded. scripts/release/publish.mjs creates a draft, uploads and
+# verifies every file, publishes it as latest and reads the result back. The run number is each
+# release's identity: a run older than the newest published release never publishes, whatever
+# order runs finish in. Going back to an older release is a manual step (see README).
+#
+# Temporary gate: publish.mjs requires the full file set (ipa, apk, source.json, desktop apps).
+# Until ipa-builder #2-#4 add those builds, a run builds everything and then refuses to publish.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Temufy branch, tag or commit to build"
+        required: false
+        default: "main"
+
+permissions:
+  contents: read
+
+# The whole workflow runs one at a time across all refs; a queued run waits instead of cancelling
+# the running one. GitHub keeps only the newest queued run, and publish.mjs refuses stale runs, so
+# queue order never decides which release is latest.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    name: Check who and where
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Only the owner, only from main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Releases are published from main only (this run is on $GITHUB_REF)."
+            exit 1
+          fi
+          if [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
+            echo "::error::Only $GITHUB_REPOSITORY_OWNER can publish releases."
+            exit 1
+          fi
+
+  build:
+    name: Build
+    needs: authorize
+    uses: ./.github/workflows/release-build.yml
+    with:
+      temufy_ref: ${{ inputs.ref }}
+    secrets:
+      CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+
+  publish:
+    name: Publish the release
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: assets
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          TEMUFY_SHA: ${{ needs.build.outputs.sha }}
+        run: >-
+          node scripts/release/publish.mjs
+          --dir assets
+          --tag "v${VERSION}-${GITHUB_RUN_NUMBER}"
+          --target "$GITHUB_SHA"
+          --version "$VERSION"
+          --temufy-sha "$TEMUFY_SHA"
