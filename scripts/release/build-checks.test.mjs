@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -90,6 +90,30 @@ test("built: searches an unpacked desktop app folder as it is, never printing th
   assert.match(leaky.out, /Resources contains the personal Worker URL/);
   assert.ok(!leaky.out.includes(URL), "the URL itself is never printed");
   assert.ok(!leaky.out.includes("routes.json"), "no file name hints at where it was found");
+});
+
+test("built: rejects scan errors for directories and archives without printing grep output", async (t) => {
+  const bin = await temp(t);
+  const grep = join(bin, "grep");
+  const privatePath = "private/worker-config.json";
+  await writeFile(grep, `#!/usr/bin/env bash\necho "${URL}"\necho "${privatePath}" >&2\nexit 2\n`);
+  await chmod(grep, 0o755);
+
+  const resources = await temp(t);
+  await writeFile(join(resources, "main.js"), "clean");
+  const archive = await app(t, "Temufy.ipa", { "Payload/Temufy.app/main.jsbundle": "clean" });
+
+  for (const target of [resources, archive]) {
+    const result = run("public-build-check.sh", ["built", target], {
+      PATH: `${bin}${delimiter}${process.env.PATH}`,
+      PERSONAL_URL: URL,
+    });
+    assert.equal(result.code, 1, result.out);
+    assert.match(result.out, /The personal Worker URL scan failed/);
+    assert.doesNotMatch(result.out, /The personal Worker URL isn't in/);
+    assert.ok(!result.out.includes(URL), "grep stdout is suppressed");
+    assert.ok(!result.out.includes(privatePath), "grep stderr is suppressed");
+  }
 });
 
 test("built: an empty app folder fails", async (t) => {

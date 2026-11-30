@@ -48,11 +48,18 @@ case "${1:-}" in
       trap 'rm -rf "$work"' EXIT
       unzip -q "$app" -d "$work"
     fi
-    if grep -rqaF -- "$PERSONAL_URL" "$work"; then
+    if grep -rqaF -- "$PERSONAL_URL" "$work" >/dev/null 2>&1; then
       echo "::error::$(basename "$app") contains the personal Worker URL."
       exit 1
+    else
+      grep_status=$?
+      if [ "$grep_status" -eq 1 ]; then
+        echo "The personal Worker URL isn't in $(basename "$app")."
+      else
+        echo "::error::The personal Worker URL scan failed."
+        exit 1
+      fi
     fi
-    echo "The personal Worker URL isn't in $(basename "$app")."
     ;;
   *)
     echo "usage: public-build-check.sh preflight <Temufy checkout> | built <Temufy.ipa | Temufy.apk | unpacked app folder>" >&2
