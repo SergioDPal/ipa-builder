@@ -8,8 +8,8 @@ name: Release
 # release's identity: a run older than the newest published release never publishes, whatever
 # order runs finish in. Going back to an older release is a manual step (see README).
 #
-# Temporary gate: publish.mjs requires the full file set (ipa, apk, source.json, desktop apps).
-# Until ipa-builder #2-#4 add those builds, a run builds everything and then refuses to publish.
+# publish.mjs requires the full file set (ipa, apk, source.json, icon, the four desktop apps):
+# if any build is missing, nothing is published.
 
 on:
   workflow_dispatch:

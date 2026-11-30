@@ -1,11 +1,13 @@
 // Tests for the shell checks the release build runs on public apps.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { REQUIRED_ASSETS } from "./publish.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const run = (script, args, env = {}) => {
@@ -71,6 +73,31 @@ test("built: a missing or empty app fails", async (t) => {
   await writeFile(join(dir, "Temufy.apk"), "");
   assert.equal(run("public-build-check.sh", ["built", join(dir, "Temufy.apk")], { PERSONAL_URL: URL }).code, 1);
   assert.equal(run("public-build-check.sh", ["built", join(dir, "nope.apk")], { PERSONAL_URL: URL }).code, 1);
+});
+
+test("built: searches an unpacked desktop app folder as it is, never printing the URL", async (t) => {
+  const dir = await temp(t);
+  const resources = join(dir, "Temufy Setup.app", "Contents", "Resources");
+  await mkdir(join(resources, "backend"), { recursive: true });
+  await writeFile(join(resources, "backend", "wrangler.jsonc"), '{ "name": "temufy" }');
+  const ok = run("public-build-check.sh", ["built", resources], { PERSONAL_URL: URL });
+  assert.equal(ok.code, 0, ok.out);
+  assert.match(ok.out, /The personal Worker URL isn't in Resources/);
+
+  await writeFile(join(resources, "backend", "routes.json"), JSON.stringify({ route: URL }));
+  const leaky = run("public-build-check.sh", ["built", resources], { PERSONAL_URL: URL });
+  assert.equal(leaky.code, 1);
+  assert.match(leaky.out, /Resources contains the personal Worker URL/);
+  assert.ok(!leaky.out.includes(URL), "the URL itself is never printed");
+  assert.ok(!leaky.out.includes("routes.json"), "no file name hints at where it was found");
+});
+
+test("built: an empty app folder fails", async (t) => {
+  const dir = await temp(t);
+  await mkdir(join(dir, "resources", "backend"), { recursive: true });
+  const result = run("public-build-check.sh", ["built", join(dir, "resources")], { PERSONAL_URL: URL });
+  assert.equal(result.code, 1);
+  assert.match(result.out, /has no files/);
 });
 
 // Stub aapt2 and apksigner, so the Android checks run without the Android SDK.
@@ -205,4 +232,20 @@ test("android: no subcommand prints usage", () => {
   const result = run("android-check.sh", ["Temufy.apk"]);
   assert.equal(result.code, 2);
   assert.match(result.out, /usage: android-check\.sh pin \| apk <Temufy\.apk>/);
+});
+
+test("the desktop builds produce exactly the desktop files a release requires", async () => {
+  const workflow = await readFile(join(here, "..", "..", ".github", "workflows", "release-build.yml"), "utf8");
+  const built = [...workflow.matchAll(/^\s+file: (Temufy-Setup-\S+)$/gm)].map((match) => match[1]).sort();
+  const required = REQUIRED_ASSETS.filter((name) => name.startsWith("Temufy-Setup-")).sort();
+  assert.deepEqual(built, required);
+  // One job per OS and chip, each checking it runs where it should.
+  for (const [file, runner, arch] of [
+    ["Temufy-Setup-Windows.exe", "windows-latest", "x64"],
+    ["Temufy-Setup-macOS-arm64.dmg", "macos-latest", "arm64"],
+    ["Temufy-Setup-macOS-x64.dmg", "macos-15-intel", "x64"],
+    ["Temufy-Setup-Linux.AppImage", "ubuntu-latest", "x64"],
+  ]) {
+    assert.match(workflow, new RegExp(`- runner: ${runner}\\n\\s+file: ${file.replaceAll(".", "\\.")}\\n\\s+arch: ${arch}\\n`), file);
+  }
 });
