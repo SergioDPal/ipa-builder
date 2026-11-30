@@ -5,8 +5,13 @@ name: Release build
 # that exact commit, and uploads the files as release-* artifacts. It never writes to GitHub.
 #
 # Public builds are for people who run their own Temufy backend, so they never contain the
-# maintainer's Worker URL: EXPO_PUBLIC_API_BASE_URL is forced empty and the built app is searched
-# for the personal URL from the repo variable. The personal build with that URL is build-ipa.yml.
+# maintainer's Worker URL: scripts/release/public-build-check.sh checks that no URL is configured
+# before building and searches every built app for the personal URL from the repo variable. The
+# personal build with that URL is build-ipa.yml.
+#
+# Android is built by EAS (Temufy's "release" profile), so it keeps the EAS signing key and gets
+# a new versionCode every build; scripts/release/android-check.sh verifies the package and the
+# signing key against the ANDROID_SIGNING_CERT_SHA256 repo variable.
 
 on:
   workflow_call:
@@ -15,10 +20,21 @@ on:
         description: "Temufy branch, tag or commit"
         type: string
         required: true
+      android:
+        description: "Build Temufy.apk on EAS (uses one EAS build from the plan's quota)"
+        type: boolean
+        default: true
+      require_signing_pin:
+        description: "Fail if ANDROID_SIGNING_CERT_SHA256 isn't set (release runs)"
+        type: boolean
+        default: false
     secrets:
       CROSS_REPO_TOKEN:
         description: "Read-only token for SergioDPal/Temufy (Contents: read)"
         required: true
+      EXPO_TOKEN:
+        description: "Expo access token for EAS builds (needed when android is true)"
+        required: false
     outputs:
       sha:
         description: "Full Temufy commit SHA every job built"
@@ -67,6 +83,12 @@ jobs:
       EXPO_PUBLIC_API_BASE_URL: ""
       TEMUFY_SHA: ${{ needs.resolve.outputs.sha }}
     steps:
+      - name: Check out the release scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: tools
+
       - name: Check out Temufy at the resolved commit
         uses: actions/checkout@v4
         with:
@@ -81,19 +103,7 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$TEMUFY_SHA"
 
       - name: Refuse a Worker URL in the public build
-        run: |
-          if [ -n "$EXPO_PUBLIC_API_BASE_URL" ]; then
-            echo "::error::Public builds must not contain a Worker URL (EXPO_PUBLIC_API_BASE_URL must be empty)."
-            exit 1
-          fi
-          # Expo loads .env, .env.local and .env.<mode>(.local); .env.example is only a template.
-          for file in target/.env target/.env.*; do
-            [ -e "$file" ] || continue
-            [ "$(basename "$file")" = ".env.example" ] && continue
-            echo "::error::The Temufy checkout contains $(basename "$file"); public builds must not read one."
-            exit 1
-          done
-          echo "No Worker URL configured: users enter their own."
+        run: tools/scripts/release/public-build-check.sh preflight target
 
       - uses: actions/setup-node@v4
         with:
@@ -152,22 +162,112 @@ jobs:
           cp -R "$APP_PATH" build/Payload/
           (cd build && zip -qr Temufy.ipa Payload)
 
-      # The personal URL (the repo variable used by build-ipa.yml) must not appear anywhere in the
-      # public app. The value is never printed.
       - name: Check the app doesn't contain the personal Worker URL
-        working-directory: target
         env:
           PERSONAL_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL }}
-        run: |
-          if [ -n "$PERSONAL_URL" ] && grep -rqaF "$PERSONAL_URL" build/Payload; then
-            echo "::error::The public app contains the personal Worker URL."
-            exit 1
-          fi
-          echo "The personal Worker URL isn't in the app."
+        run: tools/scripts/release/public-build-check.sh built target/build/Temufy.ipa
 
       - uses: actions/upload-artifact@v4
         with:
           name: release-ios
           path: target/build/Temufy.ipa
+          retention-days: 1
+          if-no-files-found: error
+
+  android:
+    name: Android (Temufy.apk)
+    needs: resolve
+    if: inputs.android
+    runs-on: ubuntu-latest
+    # EAS queues builds; the free plan's queue can be long.
+    timeout-minutes: 180
+    env:
+      EXPO_PUBLIC_API_BASE_URL: ""
+      TEMUFY_SHA: ${{ needs.resolve.outputs.sha }}
+      EAS_CLI_VERSION: "27.11.0"
+    steps:
+      - name: Check out the release scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: tools
+
+      - name: Check out Temufy at the resolved commit
+        uses: actions/checkout@v4
+        with:
+          repository: SergioDPal/Temufy
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          persist-credentials: false
+          path: target
+
+      - name: Confirm the commit
+        working-directory: target
+        run: test "$(git rev-parse HEAD)" = "$TEMUFY_SHA"
+
+      - name: Refuse a Worker URL in the public build
+        run: tools/scripts/release/public-build-check.sh preflight target
+
+      - name: Check the Expo token is set
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::The EXPO_TOKEN secret isn't available to this run."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install JS dependencies
+        working-directory: target
+        run: npm ci
+
+      # Builds in Expo's cloud with Temufy's "release" profile: an internal .apk signed with the
+      # EAS keystore, with the next versionCode. EAS only sees eas.json and EAS environment
+      # variables, never this job's environment. JSON goes to stdout, logs to stderr.
+      - name: Build on EAS
+        working-directory: target
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: >-
+          npx --yes "eas-cli@${EAS_CLI_VERSION}" build
+          --platform android
+          --profile release
+          --non-interactive
+          --wait
+          --json
+          > "$RUNNER_TEMP/eas-build.json"
+
+      - name: Download Temufy.apk
+        run: |
+          build="$RUNNER_TEMP/eas-build.json"
+          jq -r '.[0] | "EAS build \(.id): \(.status), app \(.appVersion) (versionCode \(.appBuildVersion))"' "$build"
+          status="$(jq -r '.[0].status' "$build")"
+          url="$(jq -r '.[0].artifacts.buildUrl // empty' "$build")"
+          if [ "$status" != "FINISHED" ] || [ -z "$url" ]; then
+            echo "::error::The EAS build didn't finish with an APK (status $status)."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/android"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/android/Temufy.apk" "$url"
+
+      - name: Check the package and signing key
+        env:
+          EXPECTED_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          REQUIRE_PIN: ${{ inputs.require_signing_pin }}
+        run: tools/scripts/release/android-check.sh "$RUNNER_TEMP/android/Temufy.apk"
+
+      - name: Check the app doesn't contain the personal Worker URL
+        env:
+          PERSONAL_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL }}
+        run: tools/scripts/release/public-build-check.sh built "$RUNNER_TEMP/android/Temufy.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: ${{ runner.temp }}/android/Temufy.apk
           retention-days: 1
           if-no-files-found: error

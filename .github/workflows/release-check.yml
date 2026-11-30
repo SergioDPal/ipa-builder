@@ -5,9 +5,14 @@ name: Release check
 # writing anything. It can't publish: no job here has write permission. Pull requests from other
 # people's forks never get secrets, so the build and dry run only run for this repository's own
 # branches. Never pull_request_target.
+#
+# The Android build runs on EAS and uses one build from the Expo plan's quota, so it only runs
+# when the pull request has the "eas-build" label; otherwise the dry run reports the APK as
+# not built.
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - ".github/workflows/release*.yml"
       - "scripts/release/**"
@@ -35,8 +40,11 @@ jobs:
     uses: ./.github/workflows/release-build.yml
     with:
       temufy_ref: main
+      android: ${{ contains(github.event.pull_request.labels.*.name, 'eas-build') }}
+      require_signing_pin: false
     secrets:
       CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
 
   dry-run:
     name: Dry run (nothing is published)
