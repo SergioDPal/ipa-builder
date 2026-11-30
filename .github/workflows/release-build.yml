@@ -12,6 +12,9 @@ name: Release build
 # Android is built by EAS (Temufy's "release" profile), so it keeps the EAS signing key and gets
 # a new versionCode every build; scripts/release/android-check.sh verifies the package and the
 # signing key against the ANDROID_SIGNING_CERT_SHA256 repo variable.
+#
+# The iOS job also saves the app's details (meta-ios artifact, not a release file) so the publish
+# step can build source.json, the SideStore source, with this release's own download links.
 
 on:
   workflow_call:
@@ -167,10 +170,33 @@ jobs:
           PERSONAL_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL }}
         run: tools/scripts/release/public-build-check.sh built target/build/Temufy.ipa
 
+      # For source.json (built in the publish step, where the release tag is known): the app's
+      # identity, version, privacy texts and entitlements from the built app, plus its icon.
+      - name: Read the app's details for the SideStore source
+        working-directory: target
+        run: |
+          mkdir -p build/meta
+          ../tools/scripts/release/ios-info.sh build/Payload/*.app build/meta/ios-info.json
+          icon="$(node -p "require('./app.json').expo.icon || ''")"
+          if [ -z "$icon" ] || [ "$(head -c 8 "$icon" | od -An -tx1 | tr -d ' \n')" != "89504e470d0a1a0a" ]; then
+            echo "::error::app.json's expo.icon must be a PNG for the source's icon (got ${icon:-nothing})."
+            exit 1
+          fi
+          cp "$icon" build/Temufy-icon.png
+
       - uses: actions/upload-artifact@v4
         with:
           name: release-ios
-          path: target/build/Temufy.ipa
+          path: |
+            target/build/Temufy.ipa
+            target/build/Temufy-icon.png
+          retention-days: 1
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meta-ios
+          path: target/build/meta/ios-info.json
           retention-days: 1
           if-no-files-found: error
 

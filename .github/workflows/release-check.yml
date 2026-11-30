@@ -63,6 +63,18 @@ jobs:
           pattern: release-*
           path: assets
           merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: meta-ios
+          path: meta
+
+      # source.json links to this release's own Temufy.ipa and icon, so it's built here, where
+      # the tag is known, and validated before anything is published.
+      - name: Build source.json
+        env:
+          TAG: "v${{ needs.build.outputs.version }}-dry-run"
+        run: node scripts/release/source.mjs --info meta/ios-info.json --ipa assets/Temufy.ipa --tag "$TAG" --out assets/source.json
       - name: Prepare the release without publishing
         env:
           GH_TOKEN: ${{ github.token }}

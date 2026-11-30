@@ -29,12 +29,14 @@ import { parseArgs } from "node:util";
 export const SHORTCUT = "Temufy-Auto-Refresh.shortcut";
 
 // Every public release must contain all of these: the setup wizard links to each one under
-// releases/latest/download/. Temporary gate: until #2 (apk), #3 (source.json) and #4 (desktop)
-// add their builds, publishing fails here on purpose; the dry run reports what's still missing.
+// releases/latest/download/ (source.json links to the .ipa and icon of its own release). Temporary
+// gate: until #4 (desktop) adds its builds, publishing fails here on purpose; the dry run reports
+// what's still missing.
 export const REQUIRED_ASSETS = Object.freeze([
   "Temufy.ipa",
   "Temufy.apk",
   "source.json",
+  "Temufy-icon.png",
   "Temufy-Setup-Windows.exe",
   "Temufy-Setup-macOS-arm64.dmg",
   "Temufy-Setup-macOS-x64.dmg",
