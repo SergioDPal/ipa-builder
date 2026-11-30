@@ -74,12 +74,12 @@ test("built: a missing or empty app fails", async (t) => {
 });
 
 // Stub aapt2 and apksigner, so the Android checks run without the Android SDK.
-async function androidTools(t, { badging, certs, verifyFails = false }) {
+async function androidTools(t, { badging, certs, verifyFails = false, toStderr = false }) {
   const dir = await temp(t);
   const aapt2 = join(dir, "aapt2");
   const apksigner = join(dir, "apksigner");
   await writeFile(aapt2, `#!/usr/bin/env bash\ncat <<'OUT'\n${badging}\nOUT\n`);
-  await writeFile(apksigner, `#!/usr/bin/env bash\n${verifyFails ? 'echo "DOES NOT VERIFY" >&2; exit 1' : `cat <<'OUT'\n${certs}\nOUT`}\n`);
+  await writeFile(apksigner, `#!/usr/bin/env bash\necho "WARNING: java.lang.System::loadLibrary has been called" >&2\n${verifyFails ? 'echo "DOES NOT VERIFY" >&2; exit 1' : `cat <<'OUT'${toStderr ? " >&2" : ""}\n${certs}\nOUT`}\n`);
   await chmod(aapt2, 0o755);
   await chmod(apksigner, 0o755);
   return { AAPT2: aapt2, APKSIGNER: apksigner };
@@ -121,7 +121,32 @@ test("android: wrong package, an invalid signature or several signers fail", asy
   const other = await androidTools(t, { badging: BADGING.replace("com.sergiodpsteam.temufy", "com.example.other"), certs: CERTS });
   assert.match(run("android-check.sh", ["Temufy.apk"], { ...other, EXPECTED_CERT_SHA256: DIGEST }).out, /is com\.example\.other, expected com\.sergiodpsteam\.temufy/);
   const invalid = await androidTools(t, { badging: BADGING, verifyFails: true });
-  assert.equal(run("android-check.sh", ["Temufy.apk"], { ...invalid, EXPECTED_CERT_SHA256: DIGEST }).code, 1);
+  const rejected = run("android-check.sh", ["Temufy.apk"], { ...invalid, EXPECTED_CERT_SHA256: DIGEST });
+  assert.equal(rejected.code, 1);
+  assert.match(rejected.out, /apksigner rejected the signature of Temufy\.apk:\n {2}DOES NOT VERIFY/);
   const two = await androidTools(t, { badging: BADGING, certs: `${CERTS}\nSigner #2 certificate SHA-256 digest: ${"ef".repeat(32)}` });
-  assert.match(run("android-check.sh", ["Temufy.apk"], { ...two, EXPECTED_CERT_SHA256: DIGEST }).out, /exactly one signing certificate/);
+  const twoResult = run("android-check.sh", ["Temufy.apk"], { ...two, EXPECTED_CERT_SHA256: DIGEST });
+  assert.match(twoResult.out, /Expected exactly one signing key in Temufy\.apk, found 2/);
+});
+
+test("android: reads apksigner's output from stderr, with colons, and shows it", async (t) => {
+  const tools = await androidTools(t, { badging: BADGING, certs: CERTS.replace(DIGEST, colons), toStderr: true });
+  const result = run("android-check.sh", ["Temufy.apk"], { ...tools, EXPECTED_CERT_SHA256: DIGEST, REQUIRE_PIN: "true" });
+  assert.equal(result.code, 0, result.out);
+  assert.match(result.out, /apksigner certificate lines:\n {2}Signer #1 certificate DN: CN=Android/);
+  assert.ok(!result.out.includes("loadLibrary"), "Java warnings are filtered out");
+});
+
+test("android: the same key listed once per signature scheme counts once; a source stamp is ignored", async (t) => {
+  const perScheme = `${CERTS}\nSigner (minSdkVersion=28) certificate SHA-256 digest: ${DIGEST}\nSource Stamp Signer certificate SHA-256 digest: ${"ef".repeat(32)}`;
+  const tools = await androidTools(t, { badging: BADGING, certs: perScheme });
+  const result = run("android-check.sh", ["Temufy.apk"], { ...tools, EXPECTED_CERT_SHA256: DIGEST, REQUIRE_PIN: "true" });
+  assert.equal(result.code, 0, result.out);
+});
+
+test("android: output with no recognisable key fails and shows what apksigner printed", async (t) => {
+  const tools = await androidTools(t, { badging: BADGING, certs: "Verifies\nSomething unexpected" });
+  const result = run("android-check.sh", ["Temufy.apk"], { ...tools, EXPECTED_CERT_SHA256: DIGEST });
+  assert.equal(result.code, 1);
+  assert.match(result.out, /found 0\. apksigner said:\n {2}Verifies\n {2}Something unexpected/);
 });

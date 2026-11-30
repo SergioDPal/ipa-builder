@@ -29,11 +29,24 @@ if [ "$package" != "$PACKAGE" ]; then
   exit 1
 fi
 
-# verify also checks the signature itself and fails if it's invalid.
-certs="$("$apksigner" verify --print-certs "$apk")"
-digests="$(printf '%s\n' "$certs" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: \([0-9a-fA-F: ]*\)$/\1/p' | tr -d ': ' | tr 'A-F' 'a-f')"
-if [ "$(printf '%s\n' "$digests" | grep -c .)" -ne 1 ]; then
-  echo "::error::Expected exactly one signing certificate in $(basename "$apk")."
+# verify also checks the signature itself and fails if it's invalid. Its output (stdout or
+# stderr, depending on the version) lists each signer; the same key can appear once per signature
+# scheme, and a "Source Stamp" signer is a build stamp, not the app's signing key.
+if ! output="$("$apksigner" verify --print-certs "$apk" 2>&1)"; then
+  echo "::error::apksigner rejected the signature of $(basename "$apk"):"
+  printf '%s\n' "$output" | grep -v '^WARNING:' | sed 's/^/  /'
+  exit 1
+fi
+certs="$(printf '%s\n' "$output" | grep -v '^WARNING:' || true)"
+echo "apksigner certificate lines:"
+printf '%s\n' "$certs" | grep -i 'certificate' | sed 's/^/  /' || true
+digests="$(printf '%s\n' "$certs" \
+  | grep -i 'signer' | grep -iv 'source stamp' | grep -i 'SHA-256 digest' \
+  | sed 's/.*[Dd]igest[^:]*: *//' | tr -d ': ' | tr 'A-F' 'a-f' \
+  | grep -E '^[0-9a-f]{64}$' | sort -u || true)"
+if [ "$(printf '%s' "$digests" | grep -c .)" -ne 1 ]; then
+  echo "::error::Expected exactly one signing key in $(basename "$apk"), found $(printf '%s' "$digests" | grep -c .). apksigner said:"
+  printf '%s\n' "$certs" | sed 's/^/  /'
   exit 1
 fi
 digest="$digests"
