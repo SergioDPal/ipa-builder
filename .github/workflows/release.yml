@@ -54,6 +54,7 @@ jobs:
       temufy_ref: ${{ inputs.ref }}
       android: true
       require_signing_pin: true
+      build_number: ${{ github.run_number }}
     secrets:
       CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
@@ -90,8 +91,11 @@ jobs:
       # the tag is known, and validated before anything is published.
       - name: Build source.json
         env:
-          TAG: "v${{ needs.build.outputs.version }}-${{ github.run_number }}"
-        run: node scripts/release/source.mjs --info meta/ios-info.json --ipa assets/Temufy.ipa --tag "$TAG" --out assets/source.json
+          VERSION: ${{ needs.build.outputs.version }}
+        run: >-
+          node scripts/release/source.mjs --info meta/ios-info.json --ipa assets/Temufy.ipa
+          --tag "v${VERSION}-${GITHUB_RUN_NUMBER}" --version "$VERSION" --build "$GITHUB_RUN_NUMBER"
+          --out assets/source.json
 
       - name: Publish
         env:

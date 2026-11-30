@@ -6,7 +6,14 @@
 // downloaded .ipa. URLs point at this release's tag, not "latest", so a listed version always
 // downloads the file it describes; the source itself is still reached via releases/latest/download.
 //
-// Usage: node scripts/release/source.mjs --info <ios-info.json> --ipa <Temufy.ipa> --tag <tag> --out <source.json>
+// SideStore offers an update only when `version` is a higher x.y.z than the installed app's
+// (InstalledApp.hasUpdate; build numbers only break ties on beta channels), and it refuses a
+// download whose CFBundleShortVersionString or CFBundleVersion differ from `version` and
+// `buildVersion` (VerifyAppOperation). So both must come from the built app and match what the
+// release was built as: Temufy's app.json version and the release run's build number.
+//
+// Usage: node scripts/release/source.mjs --info <ios-info.json> --ipa <Temufy.ipa> --tag <tag>
+//          --version <app.json version> --build <build number> --out <source.json>
 // Env: GITHUB_REPOSITORY (owner/repo).
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -21,6 +28,10 @@ const DESCRIPTION = "Temufy is a music player for your own music library, stored
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const nonEmpty = (value) => typeof value === "string" && value.trim().length > 0;
 const PRIVACY_KEY = /^NS[A-Za-z]+UsageDescription$/;
+// A plain x.y.z: SideStore compares these as semantic versions; anything it can't parse falls back
+// to "different means update", which would offer older releases as updates.
+export const RELEASE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const BUILD_NUMBER = /^[1-9]\d*$/;
 
 // Checks what ios-info.sh produced from the app's Info.plist.
 export function validateInfo(info) {
@@ -42,14 +53,25 @@ export function validateInfo(info) {
   return problems;
 }
 
-export function buildSource({ info, ipaSize, tag, repository, date }) {
+// The built app must be exactly the version and build this release was made as.
+export function checkIdentity(info, { version, buildNumber }) {
+  const problems = [];
+  if (!RELEASE_VERSION.test(version ?? "")) problems.push(`the release version ${version ?? "(none)"} isn't x.y.z`);
+  if (!BUILD_NUMBER.test(String(buildNumber ?? ""))) problems.push(`the build number ${buildNumber ?? "(none)"} isn't a positive whole number`);
+  if (info.version !== version) problems.push(`the app is version ${info.version}, not ${version}`);
+  if (info.buildVersion !== String(buildNumber)) problems.push(`the app is build ${info.buildVersion}, not ${buildNumber}`);
+  return problems;
+}
+
+export function buildSource({ info, ipaSize, tag, repository, date, version, buildNumber }) {
   const problems = validateInfo(info);
+  if (problems.length === 0) problems.push(...checkIdentity(info, { version, buildNumber }));
   if (problems.length > 0) throw new Error(`Can't build source.json: ${problems.join("; ")}.`);
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? "")) throw new Error("GITHUB_REPOSITORY must be owner/repo.");
   if (!nonEmpty(tag)) throw new Error("A release tag is required.");
   const base = `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}`;
   const iconURL = `${base}/${ICON_ASSET}`;
-  const version = {
+  const listed = {
     version: info.version,
     buildVersion: info.buildVersion,
     date,
@@ -71,7 +93,7 @@ export function buildSource({ info, ipaSize, tag, repository, date }) {
       localizedDescription: DESCRIPTION,
       iconURL,
       category: "entertainment",
-      versions: [version],
+      versions: [listed],
       appPermissions: { entitlements: [...info.entitlements], privacy: { ...info.privacy } },
     }],
     news: [],
@@ -108,11 +130,16 @@ export function validateSource(source) {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { info: { type: "string" }, ipa: { type: "string" }, tag: { type: "string" }, out: { type: "string" } } });
-  for (const key of ["info", "ipa", "tag", "out"]) if (!values[key]) throw new Error(`--${key} is required.`);
+  const { values } = parseArgs({
+    options: { info: { type: "string" }, ipa: { type: "string" }, tag: { type: "string" }, version: { type: "string" }, build: { type: "string" }, out: { type: "string" } },
+  });
+  for (const key of ["info", "ipa", "tag", "version", "build", "out"]) if (!values[key]) throw new Error(`--${key} is required.`);
   const info = JSON.parse(await readFile(values.info, "utf8"));
   const { size } = await stat(values.ipa);
-  const source = buildSource({ info, ipaSize: size, tag: values.tag, repository: process.env.GITHUB_REPOSITORY, date: new Date().toISOString().slice(0, 10) });
+  const source = buildSource({
+    info, ipaSize: size, tag: values.tag, repository: process.env.GITHUB_REPOSITORY,
+    date: new Date().toISOString().slice(0, 10), version: values.version, buildNumber: values.build,
+  });
   const problems = validateSource(source);
   if (problems.length > 0) throw new Error(`source.json isn't valid: ${problems.join("; ")}.`);
   await writeFile(values.out, `${JSON.stringify(source, null, 2)}\n`);
