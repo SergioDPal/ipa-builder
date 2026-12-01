@@ -39,9 +39,10 @@ jobs:
     if: github.event.pull_request.head.repo.full_name == github.repository
     uses: ./.github/workflows/release-build.yml
     with:
-      temufy_ref: main
-      android: ${{ contains(github.event.pull_request.labels.*.name, 'eas-build') }}
-      require_signing_pin: false
+      # Temporary pre-release validation; do not merge this branch.
+      temufy_ref: 4a99b1658f91017b149faa630883118c02020d18
+      android: true
+      require_signing_pin: true
       # Only for this check: a pull request's run numbers are never published.
       build_number: ${{ github.run_number }}
     secrets:
