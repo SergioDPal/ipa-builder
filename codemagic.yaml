@@ -1,0 +1,126 @@
+# Manual, unsigned public-build validation on Codemagic's free M2 machines.
+# No publishing, signing credentials, or automatic triggers.
+# Pin both inputs for the first validation; they must match any eventual release assembly.
+workflows:
+  temufy-ios:
+    name: Temufy unsigned iOS (validation)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      groups:
+        - github_credentials
+      vars:
+        TEMUFY_SHA: "4a99b1658f91017b149faa630883118c02020d18"
+        BUILD_NUMBER: "13"
+        EXPO_PUBLIC_API_BASE_URL: ""
+      xcode: "27.2"
+      node: "22"
+      cocoapods: default
+    scripts:
+      - name: Check prerequisites and fetch pinned Temufy commit
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          : "${CROSS_REPO_TOKEN:?Set the read-only CROSS_REPO_TOKEN in github_credentials}"
+          : "${PERSONAL_URL:?Set PERSONAL_URL in github_credentials for the public-build scan}"
+          [[ "$TEMUFY_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          test "$(uname -m)" = arm64
+          test "$(node -p 'process.versions.node.split(".")[0]')" = 22
+          xcodebuild -version
+          pod --version
+          command -v jq
+          askpass="$(mktemp)"
+          trap 'rm -f "$askpass"' EXIT
+          cat > "$askpass" <<'ASKPASS'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' x-access-token ;;
+            *Password*) printf '%s\n' "$CROSS_REPO_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          ASKPASS
+          chmod 700 "$askpass"
+          git init -q target
+          git -C target remote add origin https://github.com/SergioDPal/Temufy.git
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$askpass" git -C target -c credential.helper= fetch --depth=1 origin "$TEMUFY_SHA"
+          git -C target checkout -q --detach FETCH_HEAD
+          test "$(git -C target rev-parse HEAD)" = "$TEMUFY_SHA"
+          unset CROSS_REPO_TOKEN PERSONAL_URL
+          bash scripts/release/public-build-check.sh preflight target
+      - name: Prepare the native iOS project
+        script: |
+          set -euo pipefail
+          unset CROSS_REPO_TOKEN PERSONAL_URL
+          cd "$CM_BUILD_DIR/target"
+          npm ci
+          node -e '
+            const fs = require("fs");
+            const config = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            config.expo.ios = { ...config.expo.ios, buildNumber: process.env.BUILD_NUMBER };
+            fs.writeFileSync("app.json", JSON.stringify(config, null, 2) + "\n");
+          '
+          npx expo prebuild --platform ios --non-interactive
+          cd ios
+          pod install
+      - name: Compile the unsigned iOS app
+        script: |
+          set -euo pipefail
+          unset CROSS_REPO_TOKEN PERSONAL_URL
+          cd "$CM_BUILD_DIR/target"
+          workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -type d -print -quit)"
+          project="$(find ios -maxdepth 1 -name '*.xcodeproj' -type d -print -quit)"
+          test -n "$workspace"
+          test -n "$project"
+          xcodebuild \
+            -workspace "$workspace" \
+            -scheme "$(basename "$project" .xcodeproj)" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+      - name: Package IPA and extract SideStore metadata
+        script: |
+          set -euo pipefail
+          unset CROSS_REPO_TOKEN PERSONAL_URL
+          cd "$CM_BUILD_DIR/target"
+          app="$(find build/DerivedData/Build/Products -maxdepth 2 -name '*.app' -type d -print -quit)"
+          test -n "$app"
+          mkdir -p build/Payload build/meta
+          cp -R "$app" build/Payload/
+          (cd build && zip -qr Temufy.ipa Payload)
+          unzip -tq build/Temufy.ipa
+          bash "$CM_BUILD_DIR/scripts/release/ios-info.sh" build/Payload/*.app build/meta/ios-info.json
+          icon="$(node -p "require('./app.json').expo.icon || ''")"
+          test -n "$icon"
+          test "$(head -c 8 "$icon" | od -An -tx1 | tr -d ' \n')" = "89504e470d0a1a0a"
+          cp "$icon" build/Temufy-icon.png
+          jq -e --arg number "$BUILD_NUMBER" '.buildVersion == $number' build/meta/ios-info.json >/dev/null
+      - name: Verify the public build and record provenance
+        script: |
+          set -euo pipefail
+          unset CROSS_REPO_TOKEN
+          : "${PERSONAL_URL:?Required for the final public-build scan}"
+          cd "$CM_BUILD_DIR"
+          bash scripts/release/public-build-check.sh built target/build/Temufy.ipa
+          unset PERSONAL_URL
+          cd target/build
+          jq -n --arg temufy_sha "$TEMUFY_SHA" \
+            --arg builder_sha "$(git -C "$CM_BUILD_DIR" rev-parse HEAD)" \
+            --arg build_number "$BUILD_NUMBER" \
+            --arg ipa_sha256 "$(shasum -a 256 Temufy.ipa | cut -d ' ' -f 1)" \
+            --arg icon_sha256 "$(shasum -a 256 Temufy-icon.png | cut -d ' ' -f 1)" \
+            --arg metadata_sha256 "$(shasum -a 256 meta/ios-info.json | cut -d ' ' -f 1)" \
+            '{temufy_sha:$temufy_sha,builder_sha:$builder_sha,build_number:$build_number,ipa_sha256:$ipa_sha256,icon_sha256:$icon_sha256,metadata_sha256:$metadata_sha256}' \
+            > meta/build-provenance.json
+    artifacts:
+      - target/build/Temufy.ipa
+      - target/build/Temufy-icon.png
+      - target/build/meta/ios-info.json
+      - target/build/meta/build-provenance.json
