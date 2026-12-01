@@ -19,6 +19,7 @@ workflows:
     scripts:
       - name: Check prerequisites and fetch pinned Temufy commit
         script: |
+          #!/usr/bin/env bash
           set -euo pipefail
           cd "$CM_BUILD_DIR"
           : "${CROSS_REPO_TOKEN:?Set the read-only CROSS_REPO_TOKEN in github_credentials}"
@@ -50,6 +51,7 @@ workflows:
           bash scripts/release/public-build-check.sh preflight target
       - name: Prepare the native iOS project
         script: |
+          #!/usr/bin/env bash
           set -euo pipefail
           unset CROSS_REPO_TOKEN PERSONAL_URL
           cd "$CM_BUILD_DIR/target"
@@ -65,6 +67,7 @@ workflows:
           pod install
       - name: Compile the unsigned iOS app
         script: |
+          #!/usr/bin/env bash
           set -euo pipefail
           unset CROSS_REPO_TOKEN PERSONAL_URL
           cd "$CM_BUILD_DIR/target"
@@ -87,6 +90,7 @@ workflows:
             build
       - name: Package IPA and extract SideStore metadata
         script: |
+          #!/usr/bin/env bash
           set -euo pipefail
           unset CROSS_REPO_TOKEN PERSONAL_URL
           cd "$CM_BUILD_DIR/target"
@@ -104,6 +108,7 @@ workflows:
           jq -e --arg number "$BUILD_NUMBER" '.buildVersion == $number' build/meta/ios-info.json >/dev/null
       - name: Verify the public build and record provenance
         script: |
+          #!/usr/bin/env bash
           set -euo pipefail
           unset CROSS_REPO_TOKEN
           : "${PERSONAL_URL:?Required for the final public-build scan}"
