@@ -66,5 +66,3 @@ case "${1:-}" in
     exit 2
     ;;
 esac
-
-# Temporary CI retrigger; no behavior change.
