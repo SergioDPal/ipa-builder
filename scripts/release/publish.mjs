@@ -31,9 +31,10 @@ import { parseArgs } from "node:util";
 export const SHORTCUT = "Temufy-Auto-Refresh.shortcut";
 
 // Every public release must contain all of these: the setup wizard links to each one under
-// releases/latest/download/ (source.json links to the .ipa and icon of its own release). Temporary
-// gate: until #4 (desktop) adds its builds, publishing fails here on purpose; the dry run reports
-// what's still missing.
+// releases/latest/download/ (source.json links to the .ipa and icon of its own release). A run
+// missing any of them never publishes; the dry run reports what's missing (Temufy.apk, unless the
+// pull request has the eas-build label). release-build.yml builds the four desktop apps under
+// these exact names (checked by build-checks.test.mjs).
 export const REQUIRED_ASSETS = Object.freeze([
   "Temufy.ipa",
   "Temufy.apk",

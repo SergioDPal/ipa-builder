@@ -159,10 +159,18 @@ has the same fixed file names and always contains all of them.
   in AltStore's source format, which SideStore reads. It links to this release's own `Temufy.ipa`
   and `Temufy-icon.png` (Temufy's app icon), and `scripts/release/source.mjs` validates it before
   anything is published. iPhone users add `releases/latest/download/source.json` in SideStore once.
-- **Temporary gate:** the required file list is the full set (`Temufy.ipa`, `Temufy.apk`,
-  `source.json`, `Temufy-icon.png`, and the four desktop apps). Until #4 adds the desktop builds,
-  a release run builds and then refuses to publish; the pull request dry run reports what's
-  still missing.
+- **Every file, every time:** a release has `Temufy.ipa`, `Temufy.apk`, `source.json`,
+  `Temufy-icon.png` and the four desktop apps, or it isn't published. The pull request dry run
+  reports anything missing (the APK, unless the pull request has the `eas-build` label).
+- **Temufy Setup (desktop):** built with Temufy's `npm run dist` on each system's own runner,
+  because the bundled Wrangler installs a `workerd` binary for the machine it's installed on:
+  `Temufy-Setup-Windows.exe` (Windows), `Temufy-Setup-macOS-arm64.dmg` (Apple Silicon,
+  `macos-latest`), `Temufy-Setup-macOS-x64.dmg` (Intel, `macos-15-intel`, which GitHub supports
+  until August 2027) and `Temufy-Setup-Linux.AppImage`. Unsigned, as Temufy's `desktop/README.md`
+  describes. Each job checks its chip, the packaged app for private files (the build itself also
+  refuses them) and for the personal Worker URL; the Linux job also runs Temufy's packaging tests
+  and starts the AppImage until the wizard answers. Starting the Windows and macOS apps is
+  checked by hand.
 - **No Worker URL:** public builds are for people running their own Temufy backend, so
   `scripts/release/public-build-check.sh` checks that no URL is configured before building and
   searches every built app (`.ipa` and `.apk`) for the personal URL from the repo variable. The

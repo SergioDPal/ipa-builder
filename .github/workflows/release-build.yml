@@ -331,3 +331,131 @@ jobs:
           path: ${{ runner.temp }}/android/Temufy.apk
           retention-days: 1
           if-no-files-found: error
+
+  # Temufy Setup, the desktop app that runs the setup wizard, built with Temufy's own
+  # `npm run dist` (desktop/package.json) and unsigned, as Temufy's desktop/README.md describes.
+  # Each file is built on its own OS and chip: the bundled Wrangler installs a workerd binary for
+  # the machine that installs it, so a cross-built app would carry the wrong one. Intel macOS uses
+  # macos-15-intel, which GitHub supports until August 2027 (macos-26-intel exists too).
+  desktop:
+    name: Desktop (${{ matrix.file }})
+    needs: resolve
+    strategy:
+      # All four are needed for a release; finishing the others still shows every failure at once.
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            file: Temufy-Setup-Windows.exe
+            arch: x64
+            resources: dist/win-unpacked/resources
+          - runner: macos-latest
+            file: Temufy-Setup-macOS-arm64.dmg
+            arch: arm64
+            resources: "dist/mac-arm64/Temufy Setup.app/Contents/Resources"
+          - runner: macos-15-intel
+            file: Temufy-Setup-macOS-x64.dmg
+            arch: x64
+            resources: "dist/mac/Temufy Setup.app/Contents/Resources"
+          - runner: ubuntu-latest
+            file: Temufy-Setup-Linux.AppImage
+            arch: x64
+            resources: dist/linux-unpacked/resources
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      TEMUFY_SHA: ${{ needs.resolve.outputs.sha }}
+      FILE: ${{ matrix.file }}
+      ARCH: ${{ matrix.arch }}
+      RESOURCES: ${{ matrix.resources }}
+      # Unsigned: electron-builder must not pick up any signing identity on the runner.
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - name: Check out the release scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: tools
+
+      - name: Check out Temufy at the resolved commit
+        uses: actions/checkout@v4
+        with:
+          repository: SergioDPal/Temufy
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          persist-credentials: false
+          path: target
+
+      - name: Confirm the commit
+        working-directory: target
+        run: test "$(git rev-parse HEAD)" = "$TEMUFY_SHA"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # electron-builder builds for the chip it runs on, and the file name comes from it.
+      - name: Check this runner's chip
+        run: |
+          actual="$(node -p process.arch)"
+          if [ "$actual" != "$ARCH" ]; then
+            echo "::error::$FILE must be built on $ARCH, but this runner is $actual."
+            exit 1
+          fi
+
+      - name: Install the desktop app's dependencies
+        working-directory: target/desktop
+        run: npm ci
+
+      # Stages the backend allowlist, installs its locked Wrangler for this OS and refuses private
+      # files; electron-builder's afterPack hook checks the packaged app (app.asar included) again
+      # before the installer is made. Any hit fails this job.
+      - name: Build Temufy Setup
+        working-directory: target/desktop
+        run: npm run dist
+
+      - name: Check the packaged app for private files
+        working-directory: target/desktop
+        run: node scripts/check-bundle.mjs "$RESOURCES"
+
+      # Searched before compression: the installers themselves are compressed.
+      - name: Check the app doesn't contain the personal Worker URL
+        env:
+          PERSONAL_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL }}
+        run: tools/scripts/release/public-build-check.sh built "target/desktop/$RESOURCES"
+
+      # Linux only, as in Temufy's own desktop CI: the packaging tests that need the real build,
+      # and starting the AppImage under a virtual display until the wizard answers. The other
+      # systems are checked by hand (see README).
+      - name: Run the packaging tests on the build
+        if: runner.os == 'Linux'
+        working-directory: target/desktop
+        env:
+          TEMUFY_PACKAGED: "1"
+        run: node --test test/packaging.test.js
+
+      - name: Smoke-test the AppImage
+        if: runner.os == 'Linux'
+        working-directory: target/desktop
+        run: |
+          command -v xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
+          ./scripts/smoke-appimage.sh "dist/$FILE"
+
+      - name: Check the release file
+        working-directory: target/desktop
+        run: |
+          if [ ! -s "dist/$FILE" ]; then
+            echo "::error::The build didn't produce dist/$FILE (found: $(ls dist | tr '\n' ' '))."
+            exit 1
+          fi
+          echo "$FILE: $(wc -c < "dist/$FILE" | tr -d ' ') bytes, built on $(node -p 'process.platform + " " + process.arch')."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.file }}
+          path: target/desktop/dist/${{ matrix.file }}
+          retention-days: 1
+          if-no-files-found: error

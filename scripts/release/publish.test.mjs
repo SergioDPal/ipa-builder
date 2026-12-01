@@ -103,7 +103,7 @@ test("missing, empty or unexpected files publish nothing and make no GitHub call
   }
 });
 
-test("the temporary gate: only Temufy.ipa built (before #2-#4) never publishes", async (t) => {
+test("a release missing any required file never publishes", async (t) => {
   const dir = await folder(t, { "Temufy.ipa": "ipa" });
   const { api, calls } = fakeGitHub();
   await assert.rejects(publishRelease({ api, dir, tag: "v1.0.1-1", target: "abc", name: "n", body: "b", log: quiet }), /missing Temufy\.apk, source\.json, Temufy-icon\.png, Temufy-Setup-Windows\.exe/);
