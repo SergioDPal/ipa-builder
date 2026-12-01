@@ -12,7 +12,6 @@ workflows:
       vars:
         TEMUFY_SHA: "4a99b1658f91017b149faa630883118c02020d18"
         BUILD_NUMBER: "13"
-        EXPO_PUBLIC_API_BASE_URL: ""
       xcode: "27.2"
       node: "22"
       cocoapods: default
@@ -21,6 +20,7 @@ workflows:
         script: |
           #!/usr/bin/env bash
           set -euo pipefail
+          unset EXPO_PUBLIC_API_BASE_URL
           cd "$CM_BUILD_DIR"
           : "${CROSS_REPO_TOKEN:?Set the read-only CROSS_REPO_TOKEN in github_credentials}"
           : "${PERSONAL_URL:?Set PERSONAL_URL in github_credentials for the public-build scan}"
@@ -53,6 +53,7 @@ workflows:
         script: |
           #!/usr/bin/env bash
           set -euo pipefail
+          unset EXPO_PUBLIC_API_BASE_URL
           unset CROSS_REPO_TOKEN PERSONAL_URL
           cd "$CM_BUILD_DIR/target"
           npm ci
@@ -69,6 +70,7 @@ workflows:
         script: |
           #!/usr/bin/env bash
           set -euo pipefail
+          unset EXPO_PUBLIC_API_BASE_URL
           unset CROSS_REPO_TOKEN PERSONAL_URL
           cd "$CM_BUILD_DIR/target"
           workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -type d -print -quit)"
@@ -92,6 +94,7 @@ workflows:
         script: |
           #!/usr/bin/env bash
           set -euo pipefail
+          unset EXPO_PUBLIC_API_BASE_URL
           unset CROSS_REPO_TOKEN PERSONAL_URL
           cd "$CM_BUILD_DIR/target"
           app="$(find build/DerivedData/Build/Products -maxdepth 2 -name '*.app' -type d -print -quit)"
@@ -110,6 +113,7 @@ workflows:
         script: |
           #!/usr/bin/env bash
           set -euo pipefail
+          unset EXPO_PUBLIC_API_BASE_URL
           unset CROSS_REPO_TOKEN
           : "${PERSONAL_URL:?Required for the final public-build scan}"
           cd "$CM_BUILD_DIR"
