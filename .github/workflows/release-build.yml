@@ -382,7 +382,9 @@ jobs:
   ios-codemagic:
     name: iOS on Codemagic (only if GitHub had no runner)
     needs: [resolve, ios]
-    if: ${{ !cancelled() && inputs.codemagic && needs.ios.result == 'cancelled' }}
+    # GitHub doesn't always report a job it found no runner for as cancelled here, so
+    # runner-check.mjs decides from the job itself.
+    if: ${{ !cancelled() && inputs.codemagic && needs.ios.result != 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     permissions:

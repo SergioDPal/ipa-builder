@@ -143,7 +143,7 @@ test("a build is started with the workflow, branch and this run's variables, and
   const api = client({ token: "secret-token", fetchImpl: async (url, init) => { requests.push({ url, init }); return json(202, { data: { id: BUILD_ID } }); } });
   const id = await api.start({ appId: "app1", workflow: "temufy-ios", branch: "main", variables: { TEMUFY_SHA: TEMUFY, BUILD_NUMBER: "14" } });
   assert.equal(id, BUILD_ID);
-  assert.equal(requests[0].url, "https://api.codemagic.io/api/v3/apps/app1/builds");
+  assert.equal(requests[0].url, "https://codemagic.io/api/v3/apps/app1/builds");
   assert.equal(requests[0].init.method, "POST");
   assert.equal(requests[0].init.headers["x-auth-token"], "secret-token");
   assert.deepEqual(JSON.parse(requests[0].init.body), { workflow_id: "temufy-ios", branch: "main", environment: { variables: { TEMUFY_SHA: TEMUFY, BUILD_NUMBER: "14" } } });

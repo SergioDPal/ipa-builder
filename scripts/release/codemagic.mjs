@@ -9,13 +9,14 @@
 // `run` starts the build with TEMUFY_SHA and BUILD_NUMBER as environment variables, writes its id to
 // --id-file (so a cancelled GitHub run can cancel it), waits for it to finish and downloads every
 // artifact into --out. It doesn't trust them: provenance.mjs verify does that next.
-// Env: CODEMAGIC_API_TOKEN (never printed or sent anywhere but api.codemagic.io), CODEMAGIC_APP_ID.
+// Env: CODEMAGIC_API_TOKEN (never printed or sent anywhere but codemagic.io), CODEMAGIC_APP_ID.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-export const API = "https://api.codemagic.io/api/v3";
+// The v3 API is served from codemagic.io (the schema's `servers`), not the legacy api.codemagic.io.
+export const API = "https://codemagic.io/api/v3";
 export const RUNNING = new Set(["initializing", "queued", "waiting", "preparing", "fetching", "testing", "building", "publishing", "finishing"]);
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ID = /^[0-9a-f]{24}$/;

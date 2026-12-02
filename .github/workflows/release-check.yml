@@ -77,7 +77,10 @@ jobs:
           path: assets
           merge-multiple: true
 
+      # Missing when no iOS build arrived (from GitHub or Codemagic): the dry run then reports
+      # Temufy.ipa and source.json as missing instead of stopping here.
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: meta-ios
           path: meta
@@ -85,6 +88,7 @@ jobs:
       # source.json links to this release's own Temufy.ipa and icon, so it's built here, where
       # the tag is known, and validated before anything is published.
       - name: Build source.json
+        if: hashFiles('assets/Temufy.ipa') != '' && hashFiles('meta/ios-info.json') != ''
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: >-
