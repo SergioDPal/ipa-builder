@@ -109,7 +109,8 @@ jobs:
     name: iOS (Temufy.ipa)
     needs: resolve
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    # Intel Macs compile slower: 47 minutes in the first run (December 2026).
+    timeout-minutes: 90
     env:
       EXPO_PUBLIC_API_BASE_URL: ""
       TEMUFY_SHA: ${{ needs.resolve.outputs.sha }}
