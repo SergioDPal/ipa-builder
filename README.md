@@ -130,6 +130,7 @@ has the same fixed file names and always contains all of them.
 | `release-build.yml` | Shared, read-only build. Resolves the Temufy ref **once** to a full commit SHA and builds every platform from it. |
 | `release.yml` | **Actions → Release → Run workflow** (or `gh workflow run release.yml --repo SergioDPal/ipa-builder -f ref=main`). Only the owner, only from `main`. Builds, then publishes. |
 | `release-check.yml` | Pull requests that touch the release: tests, a full build and a dry run. It can't publish. |
+| `codemagic.yaml` | Fallback builds of the two Apple Silicon files on Codemagic, started only by `release-build.yml` (see below). |
 
 - **Publishing is all or nothing.** `scripts/release/publish.mjs` creates a draft, uploads every
   file, checks names and sizes on GitHub, publishes it as the latest release, and reads the
@@ -166,11 +167,39 @@ has the same fixed file names and always contains all of them.
   because the bundled Wrangler installs a `workerd` binary for the machine it's installed on:
   `Temufy-Setup-Windows.exe` (Windows), `Temufy-Setup-macOS-arm64.dmg` (Apple Silicon,
   `macos-latest`), `Temufy-Setup-macOS-x64.dmg` (Intel, `macos-15-intel`, which GitHub supports
-  until August 2027) and `Temufy-Setup-Linux.AppImage`. Unsigned, as Temufy's `desktop/README.md`
-  describes. Each job checks its chip, the packaged app for private files (the build itself also
-  refuses them) and for the personal Worker URL; the Linux job also runs Temufy's packaging tests
+  until August 2027) and `Temufy-Setup-Linux.AppImage`. Windows and Linux are unsigned; the Macs
+  are ad-hoc signed (free, no Apple account), as Temufy's `desktop/README.md` describes.
+  `scripts/release/build-desktop.sh` (shared with Codemagic) checks the chip, the packaged app for
+  private files (the build itself also refuses them) and for the personal Worker URL, and on
+  macOS the ad-hoc signature; the Linux job also runs Temufy's packaging tests
   and starts the AppImage until the wizard answers. Starting the Windows and macOS apps is
   checked by hand.
+- **Codemagic fallback for Apple Silicon.** GitHub's hosted macOS arm64 runners (`macos-latest`)
+  are sometimes not available at all: in December 2026 the iOS job never got one, and GitHub
+  cancels such a job after about 15 minutes with *"The job was not acquired by Runner of type
+  hosted even after multiple attempts"*. For each of the two files built there (`Temufy.ipa` and
+  `Temufy-Setup-macOS-arm64.dmg`) a fallback job then builds it on Codemagic's M2 machines instead:
+  - **Only for a missing runner.** `scripts/release/runner-check.mjs` reads the GitHub job through
+    the Actions API and allows the fallback only when it was cancelled with no runner, no steps
+    and that annotation. A job that ran and failed, timed out or was cancelled by a person is
+    never replaced, and a cancelled run starts no fallback; the file is then missing and the
+    release isn't published.
+  - **Same build, checked.** Codemagic runs `codemagic.yaml` from the same ipa-builder branch,
+    with the resolved Temufy commit and this run's build number (`scripts/release/codemagic.mjs`,
+    Codemagic API v3), using the same `build-ios.sh` / `build-desktop.sh` as GitHub, and records
+    `build-provenance.json` (both commits, the build number, a SHA-256 per file). The GitHub job
+    downloads the files and uses them only if all of it matches this run
+    (`scripts/release/provenance.mjs`); the IPA is also scanned for the personal Worker URL again.
+    They're uploaded under the GitHub job's artifact names, so publishing is unchanged.
+  - **What it looks like:** the fallback starts about 15 minutes late (when GitHub gives up), and
+    the run still shows the GitHub job as cancelled, which is expected. If the GitHub run is
+    cancelled while Codemagic builds, the Codemagic build is cancelled too.
+  - **When:** always available to release runs. Pull request checks only use it with the
+    **`codemagic-build`** label, to save Codemagic's free 500 macOS minutes a month.
+  - **Setup:** the **`CODEMAGIC_API_TOKEN`** secret (your personal token: Codemagic → Account
+    settings → API token) and the **`CODEMAGIC_APP_ID`** variable (the ipa-builder app's id in
+    Codemagic, from its URL). In Codemagic, the ipa-builder app needs the `github_credentials`
+    environment group with `CROSS_REPO_TOKEN` and `PERSONAL_URL` (secure).
 - **No Worker URL:** public builds are for people running their own Temufy backend, so
   `scripts/release/public-build-check.sh` checks that no URL is configured before building and
   searches every built app (`.ipa` and `.apk`) for the personal URL from the repo variable. The
@@ -192,8 +221,8 @@ has the same fixed file names and always contains all of them.
 - **Tokens:** `CROSS_REPO_TOKEN` should be a fine-grained token limited to `SergioDPal/Temufy`
   with **Contents: Read-only**. Checkouts don't keep it on disk (`persist-credentials: false`).
   Publishing uses the workflow's own token, with write access only in the publish job.
-- Tests: `node --test "scripts/release/*.test.mjs"` (the publish script, the build checks and the
-  SideStore source).
+- Tests: `node --test "scripts/release/*.test.mjs"` (the publish script, the build checks, the
+  SideStore source and the Codemagic fallback).
 
 ## 💡 Good to know
 

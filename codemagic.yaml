@@ -1,0 +1,117 @@
+# Codemagic builds for the Temufy release, used only as a fallback: release-build.yml starts one
+# through the Codemagic API when GitHub never assigns a runner to the matching macOS arm64 job
+# (scripts/release/runner-check.mjs). They build with the same scripts as the GitHub jobs and record
+# what they built in build-provenance.json, which the GitHub job verifies before using the files.
+# No signing credentials, no publishing, no automatic triggers.
+#
+# Started with these environment variables (scripts/release/codemagic.mjs):
+#   TEMUFY_SHA    the full Temufy commit the release run resolved
+#   BUILD_NUMBER  the release run's build number
+# The github_credentials group holds CROSS_REPO_TOKEN (read-only Temufy access) and PERSONAL_URL
+# (the maintainer's Worker URL, searched for and never printed).
+definitions:
+  environment: &environment
+    groups:
+      - github_credentials
+    xcode: "27.2"
+    node: "22"
+    cocoapods: default
+  scripts:
+    - &fetch_temufy
+      name: Check the inputs and fetch the Temufy commit
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        unset EXPO_PUBLIC_API_BASE_URL
+        cd "$CM_BUILD_DIR"
+        : "${CROSS_REPO_TOKEN:?Set the read-only CROSS_REPO_TOKEN in github_credentials}"
+        : "${PERSONAL_URL:?Set PERSONAL_URL in github_credentials for the public-build scan}"
+        if ! [[ "${TEMUFY_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "TEMUFY_SHA must be a full commit SHA (got '${TEMUFY_SHA:-}'); start this build from the release workflow."
+          exit 1
+        fi
+        if ! [[ "${BUILD_NUMBER:-}" =~ ^[1-9][0-9]*$ ]]; then
+          echo "BUILD_NUMBER must be a positive whole number (got '${BUILD_NUMBER:-}')."
+          exit 1
+        fi
+        test "$(uname -m)" = arm64
+        test "$(node -p 'process.versions.node.split(".")[0]')" = 22
+        command -v jq
+        askpass="$(mktemp)"
+        trap 'rm -f "$askpass"' EXIT
+        cat > "$askpass" <<'ASKPASS'
+        #!/bin/sh
+        case "$1" in
+          *Username*) printf '%s\n' x-access-token ;;
+          *Password*) printf '%s\n' "$CROSS_REPO_TOKEN" ;;
+          *) exit 1 ;;
+        esac
+        ASKPASS
+        chmod 700 "$askpass"
+        git init -q target
+        git -C target remote add origin https://github.com/SergioDPal/Temufy.git
+        GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$askpass" git -C target -c credential.helper= fetch --depth=1 origin "$TEMUFY_SHA"
+        git -C target checkout -q --detach FETCH_HEAD
+        test "$(git -C target rev-parse HEAD)" = "$TEMUFY_SHA"
+        unset CROSS_REPO_TOKEN PERSONAL_URL
+        bash scripts/release/public-build-check.sh preflight target
+
+workflows:
+  temufy-ios:
+    name: Temufy.ipa (fallback for GitHub's macOS runners)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment: *environment
+    scripts:
+      - *fetch_temufy
+      - name: Build Temufy.ipa
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          unset EXPO_PUBLIC_API_BASE_URL CROSS_REPO_TOKEN PERSONAL_URL
+          cd "$CM_BUILD_DIR"
+          bash scripts/release/build-ios.sh target out
+      - name: Check for the personal Worker URL and record provenance
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          unset EXPO_PUBLIC_API_BASE_URL CROSS_REPO_TOKEN
+          cd "$CM_BUILD_DIR"
+          bash scripts/release/public-build-check.sh built out/Temufy.ipa
+          unset PERSONAL_URL
+          node scripts/release/provenance.mjs write --out out/build-provenance.json \
+            --temufy-sha "$TEMUFY_SHA" --builder-sha "$(git rev-parse HEAD)" --build-number "$BUILD_NUMBER" \
+            out/Temufy.ipa out/Temufy-icon.png out/meta/ios-info.json
+    artifacts:
+      - out/Temufy.ipa
+      - out/Temufy-icon.png
+      - out/meta/ios-info.json
+      - out/build-provenance.json
+
+  temufy-setup-macos-arm64:
+    name: Temufy-Setup-macOS-arm64.dmg (fallback for GitHub's macOS runners)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment: *environment
+    scripts:
+      - *fetch_temufy
+      - name: Build Temufy Setup for Apple Silicon
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          unset EXPO_PUBLIC_API_BASE_URL CROSS_REPO_TOKEN
+          cd "$CM_BUILD_DIR"
+          bash scripts/release/build-desktop.sh target Temufy-Setup-macOS-arm64.dmg arm64 \
+            "dist/mac-arm64/Temufy Setup.app/Contents/Resources"
+      - name: Record provenance
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          unset CROSS_REPO_TOKEN PERSONAL_URL
+          cd "$CM_BUILD_DIR"
+          node scripts/release/provenance.mjs write --out target/desktop/dist/build-provenance.json \
+            --temufy-sha "$TEMUFY_SHA" --builder-sha "$(git rev-parse HEAD)" --build-number "$BUILD_NUMBER" \
+            target/desktop/dist/Temufy-Setup-macOS-arm64.dmg
+    artifacts:
+      - target/desktop/dist/Temufy-Setup-macOS-arm64.dmg
+      - target/desktop/dist/build-provenance.json

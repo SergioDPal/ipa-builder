@@ -16,6 +16,15 @@ name: Release build
 # The iOS job also saves the app's details (meta-ios artifact, not a release file) so the publish
 # step can build source.json, the SideStore source, with this release's own download links.
 #
+# GitHub's hosted macOS arm64 runners are sometimes not available at all (in December 2026 the iOS
+# job never got one: GitHub cancels such a job after about 15 minutes with "The job was not
+# acquired by Runner of type hosted even after multiple attempts"). For exactly that case, and only
+# when the caller allows it, the matching *-codemagic job builds the same file on Codemagic with
+# the same scripts (scripts/release/build-*.sh, codemagic.yaml), checks its provenance and uploads
+# it under the same artifact name. A GitHub job that ran and failed, timed out or was cancelled by
+# a person is never replaced (scripts/release/runner-check.mjs); the file is then missing and the
+# release isn't published.
+#
 # The iOS build number (CFBundleVersion) is the caller's run number, set as Temufy's
 # expo.ios.buildNumber before prebuild: each new release run is a higher number, and a re-run of
 # the same run keeps it. SideStore needs a higher x.y.z version for an update (publish.mjs checks
@@ -40,12 +49,19 @@ on:
         description: "iOS build number (CFBundleVersion): the calling workflow's run number"
         type: string
         required: true
+      codemagic:
+        description: "Build on Codemagic a macOS arm64 file GitHub never found a runner for (uses Codemagic build minutes)"
+        type: boolean
+        default: false
     secrets:
       CROSS_REPO_TOKEN:
         description: "Read-only token for SergioDPal/Temufy (Contents: read)"
         required: true
       EXPO_TOKEN:
         description: "Expo access token for EAS builds (needed when android is true)"
+        required: false
+      CODEMAGIC_API_TOKEN:
+        description: "Codemagic API token (needed when a Codemagic fallback runs)"
         required: false
     outputs:
       sha:
@@ -128,101 +144,29 @@ jobs:
           sudo xcode-select -s "$LATEST"
           xcodebuild -version
 
-      - name: Install JS dependencies
-        working-directory: target
-        run: npm ci
-
-      # Only this checkout's app.json changes; Temufy's repository is never written to.
-      - name: Set the iOS build number
-        working-directory: target
-        run: |
-          if ! [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::The build number must be a positive whole number (got '$BUILD_NUMBER')."
-            exit 1
-          fi
-          node -e '
-            const fs = require("fs");
-            const config = JSON.parse(fs.readFileSync("app.json", "utf8"));
-            config.expo.ios = { ...config.expo.ios, buildNumber: process.env.BUILD_NUMBER };
-            fs.writeFileSync("app.json", JSON.stringify(config, null, 2) + "\n");
-          '
-          echo "Building iOS build $BUILD_NUMBER of Temufy $(node -p "require('./app.json').expo.version")."
-
-      - name: Prebuild native iOS project
-        working-directory: target
-        run: npx expo prebuild --platform ios --non-interactive
-
-      - name: Install CocoaPods dependencies
-        working-directory: target/ios
-        run: pod install
-
-      - name: Find workspace and scheme
-        id: scheme
-        working-directory: target
-        run: |
-          WORKSPACE=$(ls -d ios/*.xcworkspace | head -n1)
-          PROJECT=$(ls -d ios/*.xcodeproj | head -n1)
-          echo "workspace=$WORKSPACE" >> "$GITHUB_OUTPUT"
-          echo "scheme=$(basename "$PROJECT" .xcodeproj)" >> "$GITHUB_OUTPUT"
-
-      - name: Build (unsigned)
-        working-directory: target
-        run: |
-          xcodebuild \
-            -workspace "${{ steps.scheme.outputs.workspace }}" \
-            -scheme "${{ steps.scheme.outputs.scheme }}" \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination "generic/platform=iOS" \
-            -derivedDataPath build/DerivedData \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGN_ENTITLEMENTS="" \
-            AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            build
-
-      - name: Package Temufy.ipa
-        working-directory: target
-        run: |
-          APP_PATH=$(find build/DerivedData/Build/Products -maxdepth 2 -name "*.app" -type d | head -n1)
-          if [ -z "$APP_PATH" ]; then echo "::error::No .app bundle found in build products"; exit 1; fi
-          mkdir -p build/Payload
-          cp -R "$APP_PATH" build/Payload/
-          (cd build && zip -qr Temufy.ipa Payload)
+      # Shared with the Codemagic fallback (codemagic.yaml): npm ci, the build number, prebuild,
+      # pod install, the unsigned Release build, Temufy.ipa, the app's details and its icon.
+      - name: Build Temufy.ipa
+        run: tools/scripts/release/build-ios.sh target out
 
       - name: Check the app doesn't contain the personal Worker URL
         env:
           PERSONAL_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL }}
-        run: tools/scripts/release/public-build-check.sh built target/build/Temufy.ipa
-
-      # For source.json (built in the publish step, where the release tag is known): the app's
-      # identity, version, privacy texts and entitlements from the built app, plus its icon.
-      - name: Read the app's details for the SideStore source
-        working-directory: target
-        run: |
-          mkdir -p build/meta
-          ../tools/scripts/release/ios-info.sh build/Payload/*.app build/meta/ios-info.json
-          icon="$(node -p "require('./app.json').expo.icon || ''")"
-          if [ -z "$icon" ] || [ "$(head -c 8 "$icon" | od -An -tx1 | tr -d ' \n')" != "89504e470d0a1a0a" ]; then
-            echo "::error::app.json's expo.icon must be a PNG for the source's icon (got ${icon:-nothing})."
-            exit 1
-          fi
-          cp "$icon" build/Temufy-icon.png
+        run: tools/scripts/release/public-build-check.sh built out/Temufy.ipa
 
       - uses: actions/upload-artifact@v4
         with:
           name: release-ios
           path: |
-            target/build/Temufy.ipa
-            target/build/Temufy-icon.png
+            out/Temufy.ipa
+            out/Temufy-icon.png
           retention-days: 1
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
           name: meta-ios
-          path: target/build/meta/ios-info.json
+          path: out/meta/ios-info.json
           retention-days: 1
           if-no-files-found: error
 
@@ -397,35 +341,13 @@ jobs:
         with:
           node-version: 22
 
-      # electron-builder builds for the chip it runs on, and the file name comes from it.
-      - name: Check this runner's chip
-        run: |
-          actual="$(node -p process.arch)"
-          if [ "$actual" != "$ARCH" ]; then
-            echo "::error::$FILE must be built on $ARCH, but this runner is $actual."
-            exit 1
-          fi
-
-      - name: Install the desktop app's dependencies
-        working-directory: target/desktop
-        run: npm ci
-
-      # Stages the backend allowlist, installs its locked Wrangler for this OS and refuses private
-      # files; electron-builder's afterPack hook checks the packaged app (app.asar included) again
-      # before the installer is made. Any hit fails this job.
+      # Shared with the Codemagic arm64 fallback (codemagic.yaml): checks the chip, runs Temufy's
+      # `npm run dist`, checks the packaged app for private files and the personal Worker URL
+      # (before compression), and on macOS the ad-hoc signature. Any hit fails this job.
       - name: Build Temufy Setup
-        working-directory: target/desktop
-        run: npm run dist
-
-      - name: Check the packaged app for private files
-        working-directory: target/desktop
-        run: node scripts/check-bundle.mjs "$RESOURCES"
-
-      # Searched before compression: the installers themselves are compressed.
-      - name: Check the app doesn't contain the personal Worker URL
         env:
           PERSONAL_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL }}
-        run: tools/scripts/release/public-build-check.sh built "target/desktop/$RESOURCES"
+        run: tools/scripts/release/build-desktop.sh target "$FILE" "$ARCH" "$RESOURCES"
 
       # Linux only, as in Temufy's own desktop CI: the packaging tests that need the real build,
       # and starting the AppImage under a virtual display until the wizard answers. The other
@@ -444,18 +366,153 @@ jobs:
           command -v xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
           ./scripts/smoke-appimage.sh "dist/$FILE"
 
-      - name: Check the release file
-        working-directory: target/desktop
-        run: |
-          if [ ! -s "dist/$FILE" ]; then
-            echo "::error::The build didn't produce dist/$FILE (found: $(ls dist | tr '\n' ' '))."
-            exit 1
-          fi
-          echo "$FILE: $(wc -c < "dist/$FILE" | tr -d ' ') bytes, built on $(node -p 'process.platform + " " + process.arch')."
-
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.file }}
           path: target/desktop/dist/${{ matrix.file }}
           retention-days: 1
           if-no-files-found: error
+
+  # The Codemagic fallbacks. Each one runs after its GitHub job unless this workflow was cancelled,
+  # and only does anything when the caller allows Codemagic and runner-check.mjs confirms GitHub
+  # never assigned that job a runner. It starts the Codemagic workflow for this ipa-builder commit,
+  # the resolved Temufy commit and this build number, waits, downloads the files, verifies their
+  # provenance and uploads them under the GitHub job's artifact names. If this GitHub run is
+  # cancelled meanwhile, the Codemagic build is cancelled too.
+  ios-codemagic:
+    name: iOS on Codemagic (only if GitHub had no runner)
+    needs: [resolve, ios]
+    if: ${{ !cancelled() && inputs.codemagic && needs.ios.result == 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    env:
+      TEMUFY_SHA: ${{ needs.resolve.outputs.sha }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
+      BUILDER_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      BUILDER_BRANCH: ${{ github.head_ref || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check GitHub never assigned a runner
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release/runner-check.mjs --job "iOS (Temufy.ipa)"
+
+      - name: Build on Codemagic
+        if: steps.check.outputs.needed == 'true'
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          CODEMAGIC_APP_ID: ${{ vars.CODEMAGIC_APP_ID }}
+        run: >-
+          node scripts/release/codemagic.mjs run --workflow temufy-ios --branch "$BUILDER_BRANCH"
+          --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER"
+          --out "$RUNNER_TEMP/codemagic" --id-file "$RUNNER_TEMP/codemagic-build-id"
+
+      - name: Verify what Codemagic built
+        if: steps.check.outputs.needed == 'true'
+        env:
+          PERSONAL_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL }}
+        run: |
+          node scripts/release/provenance.mjs verify --provenance "$RUNNER_TEMP/codemagic/build-provenance.json" \
+            --dir "$RUNNER_TEMP/codemagic" --temufy-sha "$TEMUFY_SHA" --builder-sha "$BUILDER_SHA" \
+            --build-number "$BUILD_NUMBER" --expect Temufy.ipa,Temufy-icon.png,ios-info.json
+          scripts/release/public-build-check.sh built "$RUNNER_TEMP/codemagic/Temufy.ipa"
+          mkdir -p "$RUNNER_TEMP/release-ios" "$RUNNER_TEMP/meta-ios"
+          mv "$RUNNER_TEMP/codemagic/Temufy.ipa" "$RUNNER_TEMP/codemagic/Temufy-icon.png" "$RUNNER_TEMP/release-ios/"
+          mv "$RUNNER_TEMP/codemagic/ios-info.json" "$RUNNER_TEMP/meta-ios/"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.needed == 'true'
+        with:
+          name: release-ios
+          path: ${{ runner.temp }}/release-ios/
+          retention-days: 1
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.needed == 'true'
+        with:
+          name: meta-ios
+          path: ${{ runner.temp }}/meta-ios/ios-info.json
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Cancel the Codemagic build
+        if: cancelled() && steps.check.outputs.needed == 'true'
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+        run: node scripts/release/codemagic.mjs cancel --id-file "$RUNNER_TEMP/codemagic-build-id"
+
+  desktop-arm64-codemagic:
+    name: macOS arm64 Temufy Setup on Codemagic (only if GitHub had no runner)
+    needs: [resolve, desktop]
+    # The matrix reports one result for all four builds, so runner-check.mjs looks at the arm64 one.
+    if: ${{ !cancelled() && inputs.codemagic && needs.desktop.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    env:
+      TEMUFY_SHA: ${{ needs.resolve.outputs.sha }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
+      BUILDER_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      BUILDER_BRANCH: ${{ github.head_ref || github.ref_name }}
+      FILE: Temufy-Setup-macOS-arm64.dmg
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check GitHub never assigned a runner
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release/runner-check.mjs --job "Desktop (Temufy-Setup-macOS-arm64.dmg)"
+
+      - name: Build on Codemagic
+        if: steps.check.outputs.needed == 'true'
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          CODEMAGIC_APP_ID: ${{ vars.CODEMAGIC_APP_ID }}
+        run: >-
+          node scripts/release/codemagic.mjs run --workflow temufy-setup-macos-arm64 --branch "$BUILDER_BRANCH"
+          --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER"
+          --out "$RUNNER_TEMP/codemagic" --id-file "$RUNNER_TEMP/codemagic-build-id"
+
+      - name: Verify what Codemagic built
+        if: steps.check.outputs.needed == 'true'
+        run: >-
+          node scripts/release/provenance.mjs verify --provenance "$RUNNER_TEMP/codemagic/build-provenance.json"
+          --dir "$RUNNER_TEMP/codemagic" --temufy-sha "$TEMUFY_SHA" --builder-sha "$BUILDER_SHA"
+          --build-number "$BUILD_NUMBER" --expect "$FILE"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.needed == 'true'
+        with:
+          name: release-Temufy-Setup-macOS-arm64.dmg
+          path: ${{ runner.temp }}/codemagic/Temufy-Setup-macOS-arm64.dmg
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Cancel the Codemagic build
+        if: cancelled() && steps.check.outputs.needed == 'true'
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+        run: node scripts/release/codemagic.mjs cancel --id-file "$RUNNER_TEMP/codemagic-build-id"

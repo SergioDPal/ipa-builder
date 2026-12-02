@@ -9,7 +9,10 @@ name: Release
 # order runs finish in. Going back to an older release is a manual step (see README).
 #
 # publish.mjs requires the full file set (ipa, apk, source.json, icon, the four desktop apps):
-# if any build is missing, nothing is published.
+# if any build is missing, nothing is published. A macOS arm64 file GitHub found no runner for is
+# built on Codemagic instead (see release-build.yml); the run then shows that GitHub job as
+# cancelled, which is expected. So the publish job doesn't wait for every build job to succeed:
+# it runs unless the run was cancelled, and publish.mjs decides from the files that arrived.
 
 on:
   workflow_dispatch:
@@ -49,20 +52,29 @@ jobs:
   build:
     name: Build
     needs: authorize
+    # actions and checks: read let a Codemagic fallback confirm GitHub never assigned a runner.
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     uses: ./.github/workflows/release-build.yml
     with:
       temufy_ref: ${{ inputs.ref }}
       android: true
       require_signing_pin: true
       build_number: ${{ github.run_number }}
+      codemagic: true
     secrets:
       CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
 
   publish:
     name: Publish the release
-    needs: build
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [authorize, build]
+    if: >-
+      ${{ !cancelled() && needs.authorize.result == 'success'
+      && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

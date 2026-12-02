@@ -8,7 +8,8 @@ name: Release check
 #
 # The Android build runs on EAS and uses one build from the Expo plan's quota, so it only runs
 # when the pull request has the "eas-build" label; otherwise the dry run reports the APK as
-# not built.
+# not built. Likewise a macOS arm64 file GitHub finds no runner for is only built on Codemagic
+# (using its build minutes) when the pull request has the "codemagic-build" label.
 
 on:
   pull_request:
@@ -16,6 +17,7 @@ on:
     paths:
       - ".github/workflows/release*.yml"
       - "scripts/release/**"
+      - "codemagic.yaml"
 
 permissions:
   contents: read
@@ -37,6 +39,10 @@ jobs:
   build:
     name: Build
     if: github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     uses: ./.github/workflows/release-build.yml
     with:
       temufy_ref: main
@@ -44,13 +50,18 @@ jobs:
       require_signing_pin: false
       # Only for this check: a pull request's run numbers are never published.
       build_number: ${{ github.run_number }}
+      codemagic: ${{ contains(github.event.pull_request.labels.*.name, 'codemagic-build') }}
     secrets:
       CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
 
   dry-run:
     name: Dry run (nothing is published)
     needs: [tests, build]
+    # Runs when the files arrived from GitHub or a Codemagic fallback; publish.mjs --dry-run reports
+    # what's missing. Not for other people's forks, where the build is skipped.
+    if: ${{ !cancelled() && needs.tests.result == 'success' && needs.build.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
