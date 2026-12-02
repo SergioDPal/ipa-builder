@@ -152,9 +152,11 @@ test("a build is started with the workflow, branch and this run's variables, and
 test("API errors and a missing token fail clearly", async () => {
   assert.throws(() => client({ token: "" }), /CODEMAGIC_API_TOKEN/);
   const api = client({ token: "t", fetchImpl: async () => json(402, { message: "no free build time left" }) });
-  await assert.rejects(api.start({ appId: "a", workflow: "w", branch: "main", variables: {} }), /HTTP 402.*no free build time/);
-  const bad = client({ token: "t", fetchImpl: async () => json(202, { data: {} }) });
-  await assert.rejects(bad.start({ appId: "a", workflow: "w", branch: "main", variables: {} }), /didn't return a build id/);
+  await assert.rejects(api.start({ appId: "a", workflow: "w", branch: "main", variables: {} }), /Codemagic: starting a build: HTTP 402$/);
+  const bad = client({ token: "t", fetchImpl: async () => json(202, { data: { id: "<script>evil</script>" } }) });
+  const error = await bad.start({ appId: "a", workflow: "w", branch: "main", variables: {} }).catch((e) => e);
+  assert.match(error.message, /no valid build id/);
+  assert.ok(!error.message.includes("evil"), "a malformed id isn't echoed");
 });
 
 test("waiting returns the finished build and fails on any other end state", async () => {
@@ -201,7 +203,9 @@ test("unsafe artifact names, plain-http URLs, wrong sizes and empty builds are r
   const out = await temp(t);
   const fetchImpl = async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(3) });
   const attempt = (artifacts) => downloadArtifacts({ id: BUILD_ID, artifacts }, out, { fetchImpl, log: () => {} });
-  await assert.rejects(attempt([{ name: "../evil", short_lived_download_url: "https://x/y" }]), /unexpected artifact name/);
+  const named = await attempt([{ name: "../evil", short_lived_download_url: "https://x/y" }]).catch((e) => e);
+  assert.match(named.message, /an artifact with an unexpected name/);
+  assert.ok(!named.message.includes("evil"), "an unexpected name isn't echoed");
   await assert.rejects(attempt([{ name: "a.ipa", short_lived_download_url: "http://x/y" }]), /no https download URL/);
   await assert.rejects(attempt([{ name: "a.ipa", size_in_bytes: 9, short_lived_download_url: "https://x/y" }]), /3 bytes, Codemagic listed 9/);
   await assert.rejects(attempt([{ name: "a.ipa", short_lived_download_url: "https://x/1" }, { name: "a.ipa", short_lived_download_url: "https://x/2" }]), /two artifacts/);
@@ -298,6 +302,91 @@ test("downloads are retried a bounded number of times, and errors never contain 
   assert.equal(tries, 1, "a 403 isn't transient: no retry");
 });
 
+// ---- codemagic.mjs: what Codemagic sends is never echoed, and odd answers aren't trusted. ----
+
+test("API error bodies are never put in messages, only the operation and HTTP status", async () => {
+  const leaky = { message: "token secret-token leaked", url: "https://storage.example/x?X-Signature=very-secret" };
+  for (const status of [400, 401, 403, 404, 409, 429, 500, 503]) {
+    const api = client({ token: "secret-token", fetchImpl: async () => json(status, leaky) });
+    for (const call of [() => api.get(BUILD_ID), () => api.cancel(BUILD_ID), () => api.start({ appId: "a", workflow: "w", branch: "main", variables: {} })]) {
+      const error = await call().catch((e) => e);
+      assert.match(error.message, new RegExp(`HTTP ${status}`));
+      for (const secret of ["secret-token", "X-Signature", "storage.example", "leaked"]) assert.ok(!error.message.includes(secret), `${status}: ${error.message}`);
+      assert.equal(error.transient, status === 429 || status >= 500);
+    }
+  }
+});
+
+test("a status answer that isn't a build is a failed status check, not a build state", async () => {
+  for (const body of [{}, { data: null }, { data: "building" }, { data: { status: 7 } }, { data: { id: BUILD_ID } }]) {
+    const api = client({ token: "t", fetchImpl: async () => json(200, body) });
+    const error = await api.get(BUILD_ID).catch((e) => e);
+    assert.ok(error instanceof CodemagicError, JSON.stringify(body));
+    assert.equal(error.transient, true);
+    assert.match(error.message, /wasn't a build$/);
+  }
+});
+
+test("unknown statuses and malformed answers count as failed checks: no reset, cancel when watching stops", async () => {
+  // Alternating oddities never reset the counter: after maxFailures in a row watching stops.
+  const odd = [new CodemagicError("Codemagic: status of build x: the answer wasn't a build", { transient: true }), "exploded", "Building", "exploded"];
+  const api = scriptedApi(odd);
+  const error = await waitForBuild(api, BUILD_ID, { timeoutMs: 3_600_000, maxFailures: 4, ...quiet }).catch((e) => e);
+  assert.match(error.message, /after 4 failed status check\(s\): Codemagic: status of build \w+: not a known build status; cancelled Codemagic build/);
+  assert.ok(!error.message.includes("exploded") && !error.message.includes("Building"), "the unknown value isn't echoed");
+  assert.equal(api.calls.cancel, 1);
+
+  // An unknown status in between doesn't end the build: it's retried and the build still finishes.
+  const recovers = scriptedApi(["building", "mystery", "finished"]);
+  assert.equal((await waitForBuild(recovers, BUILD_ID, { timeoutMs: 3_600_000, ...quiet })).status, "finished");
+  assert.equal(recovers.calls.cancel, 0);
+});
+
+test("builds Codemagic reports as ended are never cancelled", async () => {
+  for (const ended of ["failed", "canceled", "timeout", "skipped"]) {
+    const api = scriptedApi(["building", ended]);
+    await assert.rejects(waitForBuild(api, BUILD_ID, { timeoutMs: 3_600_000, ...quiet }), new RegExp(`ended as ${ended}`));
+    assert.equal(api.calls.cancel, 0, ended);
+  }
+});
+
+test("nothing runs past the deadline: pauses and requests are shortened, no request starts after it", async () => {
+  let clock = 0;
+  const gets = [];
+  const pauses = [];
+  const api = {
+    calls: { cancel: 0 },
+    get: async (id, { limitMs }) => { gets.push({ at: clock, limitMs }); clock += 1_000; return { id, status: "building" }; },
+    cancel: async () => { api.calls.cancel++; },
+  };
+  const error = await waitForBuild(api, BUILD_ID, {
+    timeoutMs: 70_000, intervalMs: 30_000, requestTimeoutMs: 30_000,
+    sleep: async (ms) => { pauses.push(ms); clock += ms; }, now: () => clock, log: () => {},
+  }).catch((e) => e);
+  assert.match(error.message, /didn't finish in time \(last seen building\); cancelled Codemagic build/);
+  assert.ok(gets.every(({ at }) => at < 70_000), "no status request starts at or after the deadline");
+  assert.ok(gets.every(({ at, limitMs }) => at + limitMs <= 70_000), "no status request may run past the deadline");
+  // Polls at 0, 31 and 62 s (each takes 1 s); the last request may use only the 8 s left, and the
+  // last pause only the 7 s left after it.
+  assert.deepEqual(gets.map(({ at, limitMs }) => [at, limitMs]), [[0, 30_000], [31_000, 30_000], [62_000, 8_000]]);
+  assert.deepEqual(pauses, [30_000, 30_000, 7_000], "the last pause ends at the deadline");
+  assert.equal(clock, 70_000);
+  assert.equal(api.calls.cancel, 1);
+});
+
+test("the cleanup step cancels unless Codemagic confirms the build ended, even when the status can't be read", async () => {
+  const { cancelDecision } = await import("./codemagic.mjs");
+  const reading = (get) => ({ get });
+  assert.equal((await cancelDecision(reading(async () => { throw transient("Codemagic: status of build x: HTTP 503"); }), BUILD_ID)).cancel, true);
+  assert.equal((await cancelDecision(reading(async () => ({ status: "building" })), BUILD_ID)).cancel, true);
+  assert.equal((await cancelDecision(reading(async () => ({ status: "who-knows" })), BUILD_ID)).cancel, true);
+  for (const ended of ["finished", "failed", "canceled", "timeout", "skipped"]) {
+    assert.deepEqual(await cancelDecision(reading(async () => ({ status: ended })), BUILD_ID), { cancel: false, message: `Codemagic build ${BUILD_ID} already ${ended}: nothing to cancel.` });
+  }
+  const unknown = await cancelDecision(reading(async () => ({ status: "<b>who-knows</b>" })), BUILD_ID);
+  assert.ok(!unknown.message.includes("who-knows"), "an unknown status isn't echoed");
+});
+
 // ---- release-build.yml wiring: the fallbacks replace exactly the GitHub jobs they're named after. ----
 
 test("each Codemagic fallback checks a real GitHub job, stays off when cancelled or not allowed, and uploads that job's artifact", async () => {
@@ -323,7 +412,7 @@ test("each Codemagic fallback checks a real GitHub job, stays off when cancelled
     // Exactly this: never in a cancelled run, only with the opt-in, only once the commit is
     // resolved, and never decided by the GitHub job's (or the matrix's combined) result, which
     // GitHub doesn't report reliably for a job that never started. runner-check.mjs decides.
-    assert.equal(condition, "${{ !cancelled() && inputs.codemagic && needs.resolve.result == 'success' }}", name);
+    assert.equal(condition, "${{ !cancelled() && inputs.codemagic && needs.resolve.result == 'success' && github.run_attempt == '1' }}", name);
     assert.doesNotMatch(block, new RegExp(`needs\\.${want.needs}\\.result`), `${name} must not read needs.${want.needs}.result`);
     assert.match(block, new RegExp(`needs: \\[resolve, ${want.needs}\\]`));
     const checked = block.match(/runner-check\.mjs --job "([^"]+)"/)[1];
@@ -398,4 +487,45 @@ test("Codemagic's artifacts zip is flattened next to the big files, and clashes 
   const none = await temp(t);
   await writeFile(join(none, "Temufy-Setup-macOS-arm64.dmg"), "dmg");
   assert.equal(run(none).status, 0, "nothing to unpack is fine");
+});
+
+// ---- Re-runs: refused before anything is built, in the release and the pull request check. ----
+
+test("re-runs are refused early: a guard step first in the cheap gate jobs, and every build job skipped after attempt 1", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { dirname } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const read = (file) => readFile(join(root, ".github", "workflows", file), "utf8");
+  const jobsOf = (text) => Object.fromEntries(text.split(/\n(?=  [a-z0-9-]+:\n)/).slice(1).map((block) => [block.match(/^  ([a-z0-9-]+):/)[1], block]));
+  const build = jobsOf(await read("release-build.yml"));
+  const release = jobsOf(await read("release.yml"));
+  const check = jobsOf(await read("release-check.yml"));
+
+  // The guard is the first step, before any checkout, download or build.
+  const guards = { "release-build.yml resolve": build.resolve, "release.yml authorize": release.authorize, "release.yml publish": release.publish, "release-check.yml dry-run": check["dry-run"] };
+  const scripts = new Set();
+  for (const [where, block] of Object.entries(guards)) {
+    const firstStep = block.split("\n      - ")[1];
+    assert.match(firstStep, /^name: Refuse a re-run\n/, `${where} starts with the guard`);
+    scripts.add(firstStep.match(/run: \|\n([\s\S]*?)(?:\n\n|$)/)[1].replace(/^ {10}/gm, ""));
+  }
+  assert.equal(scripts.size, 1, "the same guard everywhere");
+  const [guard] = scripts;
+  const run = (attempt) => spawnSync("bash", ["-c", guard], { encoding: "utf8", env: { ...process.env, GITHUB_RUN_ATTEMPT: attempt, GITHUB_RUN_ID: "42" } });
+  assert.equal(run("1").status, 0, "a first attempt passes");
+  for (const attempt of ["2", "3"]) {
+    const refused = run(attempt);
+    assert.equal(refused.status, 1, `attempt ${attempt} is refused`);
+    assert.match(refused.stdout, new RegExp(`::error::This is re-run attempt ${attempt} of run 42\\. Release builds are never re-run, in whole or in part\\. If a new build is really needed, start a new run`));
+    assert.match(refused.stdout, /uses build quota/);
+  }
+
+  // A partial re-run doesn't re-run an already successful gate, so every job that builds or
+  // spends quota also refuses on its own, before it gets a runner.
+  for (const name of ["ios", "android", "desktop", "ios-codemagic", "desktop-arm64-codemagic"]) {
+    const condition = build[name].match(/\n    if: (.+)\n/)?.[1] ?? "";
+    assert.match(condition, /github\.run_attempt == '1'/, `${name} is skipped on a re-run`);
+  }
+  assert.match(build.android.match(/\n    if: (.+)\n/)[1], /^inputs\.android && /, "Android stays optional");
 });

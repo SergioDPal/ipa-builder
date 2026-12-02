@@ -1,11 +1,10 @@
 // Ties every release file to the run attempt that built it, so a release (or the pull request dry
 // run) is never assembled from mixed builds.
 //
-// Re-run policy: a release is assembled only from files built in the current attempt of the run,
-// from the Temufy commit and build number that attempt resolved. Re-running only the failed jobs
-// (or only the publish job) leaves earlier attempts' files in the run; they're refused, so the
-// run fails closed. To retry, use "Re-run all jobs" (everything is built again, including one
-// EAS build) or start a new run. A published release is never changed either way (publish.mjs).
+// Re-run policy: release builds are recovered with a fresh run only. The workflows refuse every
+// re-run (whole or partial) before any build starts; this is the last line: a release is
+// assembled only from files built in the current attempt of the run, from the Temufy commit and
+// build number that attempt resolved, so anything from another attempt or run fails closed.
 //
 // Each build job writes a stamp next to its artifact (uploaded as stamp-<artifact name>): the
 // artifact name, the run id and attempt, the Temufy commit, the build number and the SHA-256 of
@@ -78,7 +77,7 @@ export async function verifyStamps(stamps, fileDirs, { runId, attempt, temufySha
     artifacts.add(stamp?.artifact);
     if (String(stamp?.run_id) !== String(runId)) problems.push(`${label} is from run ${stamp?.run_id}, not ${runId}`);
     if (String(stamp?.run_attempt) !== String(attempt)) {
-      problems.push(`${label} is from attempt ${stamp?.run_attempt}, not ${attempt}: use "Re-run all jobs" or start a new run`);
+      problems.push(`${label} is from attempt ${stamp?.run_attempt}, not ${attempt}: release builds are never re-run; start a new run if a new build is really needed`);
     }
     if (stamp?.temufy_sha !== temufySha) problems.push(`${label} was built from Temufy ${stamp?.temufy_sha}, not ${temufySha}`);
     if (String(stamp?.build_number) !== String(buildNumber)) problems.push(`${label} was built as build ${stamp?.build_number}, not ${buildNumber}`);

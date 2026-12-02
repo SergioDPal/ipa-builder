@@ -83,6 +83,15 @@ jobs:
       sha: ${{ steps.resolve.outputs.sha }}
       version: ${{ steps.resolve.outputs.version }}
     steps:
+      # Builds and releases are recovered with a fresh run only, never a re-run of this one (README,
+      # "Re-runs"): artifact names are per run, so a re-run could fail late or mix attempts.
+      - name: Refuse a re-run
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+            echo "::error::This is re-run attempt $GITHUB_RUN_ATTEMPT of run $GITHUB_RUN_ID. Release builds are never re-run, in whole or in part. If a new build is really needed, start a new run instead: it builds everything again and uses build quota (GitHub minutes, one EAS build when Android is on, Codemagic minutes if a fallback runs)."
+            exit 1
+          fi
+
       - name: Check out Temufy
         uses: actions/checkout@v4
         with:
@@ -108,6 +117,8 @@ jobs:
   ios:
     name: iOS (Temufy.ipa)
     needs: resolve
+    # Never in a re-run, even of this job alone (see "Refuse a re-run" in resolve).
+    if: github.run_attempt == '1'
     runs-on: macos-26-intel
     # Intel Macs compile slower: 47 minutes in the first run (December 2026).
     timeout-minutes: 90
@@ -192,7 +203,7 @@ jobs:
   android:
     name: Android (Temufy.apk)
     needs: resolve
-    if: inputs.android
+    if: inputs.android && github.run_attempt == '1'
     runs-on: ubuntu-latest
     # EAS queues builds; the free plan's queue can be long.
     timeout-minutes: 180
@@ -317,6 +328,7 @@ jobs:
   desktop:
     name: Desktop (${{ matrix.file }})
     needs: resolve
+    if: github.run_attempt == '1'
     strategy:
       # All four are needed for a release; finishing the others still shows every failure at once.
       fail-fast: false
@@ -431,7 +443,7 @@ jobs:
     needs: [resolve, ios]
     # Not gated on the iOS job's result: GitHub doesn't reliably pass on a never-started job as
     # cancelled. runner-check.mjs inspects the job itself and decides.
-    if: ${{ !cancelled() && inputs.codemagic && needs.resolve.result == 'success' }}
+    if: ${{ !cancelled() && inputs.codemagic && needs.resolve.result == 'success' && github.run_attempt == '1' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     permissions:
@@ -526,7 +538,7 @@ jobs:
     # Not gated on the desktop jobs' result: a matrix reports one combined result for all four builds,
     # which can be success even with a never-started arm64 job. runner-check.mjs inspects the arm64
     # job itself and decides.
-    if: ${{ !cancelled() && inputs.codemagic && needs.resolve.result == 'success' }}
+    if: ${{ !cancelled() && inputs.codemagic && needs.resolve.result == 'success' && github.run_attempt == '1' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     permissions:

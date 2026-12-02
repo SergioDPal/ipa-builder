@@ -137,9 +137,9 @@ has the same fixed file names and always contains all of them.
   release back to confirm what happened. A failure before publishing leaves an unpublished draft
   and the previous latest release keeps serving downloads. If the publish request itself fails or
   its answer is lost, the run reports one of: published after all (success), still a draft
-  (nothing changed), or **unknown** (GitHub couldn't be read back: check the Releases page). A
-  re-run of the same run replaces its own unfinished draft, or confirms the release if an earlier
-  attempt already published it. A published release is never deleted or changed.
+  (nothing changed), or **unknown** (GitHub couldn't be read back: check the Releases page). Runs
+  are never re-run (see **Re-runs** below), so recovery is a new run, which needs a higher
+  version if the old one was published after all. A published release is never deleted or changed.
 - **Newest wins, by run number.** Tags look like `v<app version>-<run number>`, and the release
   notes record the full Temufy commit. The release workflow runs one at a time across all refs,
   and a run older than the newest published release refuses to publish, so a slow old run can't
@@ -150,7 +150,7 @@ has the same fixed file names and always contains all of them.
   `version` in Temufy's `app.json` (for example `1.0.0` → `1.0.1`), even when only another
   platform changed. A run whose version isn't higher than every published release refuses to
   publish, and the pull request dry run reports when that would happen. The iOS build number
-  (`CFBundleVersion`) is the release run's number: higher for each new run, the same on a re-run.
+  (`CFBundleVersion`) is the release run's number, higher for each new run.
 - **Going back to an older release** is a separate, manual operation: on the Releases page, edit
   the older release and tick **Set as the latest release**. SideStore won't offer it to iPhones
   that already have a newer version. To ship older Temufy code as a new release instead, build it
@@ -160,12 +160,17 @@ has the same fixed file names and always contains all of them.
   in AltStore's source format, which SideStore reads. It links to this release's own `Temufy.ipa`
   and `Temufy-icon.png` (Temufy's app icon), and `scripts/release/source.mjs` validates it before
   anything is published. iPhone users add `releases/latest/download/source.json` in SideStore once.
-- **Re-runs: everything or nothing.** Each build job stamps its files with the run attempt, the
-  Temufy commit and the build number (`scripts/release/stamp.mjs`), and publishing (or the dry
-  run) refuses any file not stamped by the current attempt with a matching hash. So **Re-run
-  failed jobs** (or re-running only the publish job) fails on purpose: it would mix files from
-  different attempts, possibly from different Temufy commits. Use **Re-run all jobs** (everything
-  is built again, including one EAS build) or start a new run.
+- **Re-runs: never. Recover with a fresh run.** Re-running a release run, whole or in part
+  (**Re-run all jobs**, **Re-run failed jobs**, or one job), is refused before anything is built:
+  artifact names belong to the run, so a re-run could only fail late, after spending builds, or
+  mix files from different attempts. `authorize` (releases), `resolve` and the dry run or publish
+  job stop with that message, and every build job (iOS, Android, desktop, the Codemagic
+  fallbacks) is skipped on any attempt but the first. If a new build is really needed, start a
+  **new run**; it builds everything again and uses build quota: GitHub minutes, one EAS build
+  when Android is on, and Codemagic minutes if a fallback runs. As a last check, each build job
+  also stamps its files with the run attempt, the Temufy commit and the build number
+  (`scripts/release/stamp.mjs`), and publishing (or the dry run) refuses any file not stamped by
+  the current attempt with a matching hash. A published release is never changed either way.
 - **Every file, every time:** a release has `Temufy.ipa`, `Temufy.apk`, `source.json`,
   `Temufy-icon.png` and the four desktop apps, or it isn't published. The pull request dry run
   reports anything missing (the APK, unless the pull request has the `eas-build` label).

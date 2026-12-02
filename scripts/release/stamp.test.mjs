@@ -57,7 +57,7 @@ test("re-running only some jobs: files from an earlier attempt are refused", asy
   const { stamps, dirs } = await assembled(t, { builds: Object.fromEntries(["release-ios", "meta-ios", "release-android"].map((a) => [a, { attempt: "1" }])) });
   const problems = await verifyStamps(stamps, dirs, { ...RUN, attempt: "2" });
   assert.deepEqual(problems.filter((p) => p.includes("from attempt 1")).length, 4);
-  assert.match(problems.join("\n"), /Re-run all jobs/);
+  assert.match(problems.join("\n"), /never re-run; start a new run/);
 });
 
 test("re-running only the publish job is refused too", async (t) => {

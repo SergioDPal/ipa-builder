@@ -16,7 +16,8 @@
 //      again that no newer release was published meanwhile.
 //   5. Publish the draft as latest, then read the release back to learn what actually happened:
 //      published and latest (success), still a draft (failure, previous latest untouched), or
-//      unknown (GitHub couldn't be read back: check the Releases page before re-running).
+//      unknown (GitHub couldn't be read back: check the Releases page before starting a new run).
+// Runs are never re-run (the workflows refuse it); the same-tag draft handling below is a safeguard.
 // Going back to an older release is a separate, manual operation (see README), not a run.
 //
 // Usage: node scripts/release/publish.mjs --dir <assets> --tag <tag> --target <ipa-builder sha>
@@ -256,7 +257,7 @@ async function publishDraft({ api, draft, tag, assets, log }) {
     requestError = error;
   }
   const requestNote = requestError ? `The publish request failed (${requestError.message}). ` : "";
-  const unknown = (what, error) => new UnknownOutcomeError(`${requestNote}${what} (${error.message}), so it's unknown whether ${tag} is the latest release. Check the Releases page before re-running; a re-run never changes a published release.`);
+  const unknown = (what, error) => new UnknownOutcomeError(`${requestNote}${what} (${error.message}), so it's unknown whether ${tag} is the latest release. Check the Releases page before starting a new run; nothing ever changes a published release.`);
 
   let release;
   try {
@@ -264,7 +265,7 @@ async function publishDraft({ api, draft, tag, assets, log }) {
   } catch (error) {
     throw unknown("Reading the release back failed", error);
   }
-  if (release.draft) throw new Error(`${requestNote}${tag} wasn't published: it's still a draft, and the previous latest release is untouched. Re-run to try again.`);
+  if (release.draft) throw new Error(`${requestNote}${tag} wasn't published: it's still a draft, and the previous latest release is untouched. Delete the draft on the Releases page; if a new build is really needed, start a new run (runs are never re-run).`);
 
   let latest;
   try {
