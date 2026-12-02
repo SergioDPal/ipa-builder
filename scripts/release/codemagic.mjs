@@ -21,23 +21,59 @@ export const RUNNING = new Set(["initializing", "queued", "waiting", "preparing"
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ID = /^[0-9a-f]{24}$/;
 
-export function client({ token, fetchImpl = fetch }) {
+// Requests that may be retried: reading a build's status. Starting a build is never retried,
+// because a request whose answer was lost may still have started one.
+const TRANSIENT_STATUS = (status) => status === 429 || status >= 500;
+export const REQUEST_TIMEOUT_MS = 30_000;
+export const DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
+
+export class CodemagicError extends Error {
+  constructor(message, { transient = false } = {}) {
+    super(message);
+    this.transient = transient;
+  }
+}
+
+// Network errors and timeouts become a CodemagicError without the request's URL or headers.
+async function send(fetchImpl, url, init, label, timeoutMs) {
+  try {
+    return await fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (error) {
+    const reason = error?.name === "TimeoutError" || error?.name === "AbortError" ? `no answer within ${timeoutMs / 1000} s` : "network error";
+    throw new CodemagicError(`${label}: ${reason}`, { transient: true });
+  }
+}
+
+export function client({ token, fetchImpl = fetch, timeoutMs = REQUEST_TIMEOUT_MS }) {
   if (!token) throw new Error("CODEMAGIC_API_TOKEN isn't set");
   const call = async (method, path, body) => {
-    const response = await fetchImpl(`${API}${path}`, {
+    const label = `Codemagic ${method} ${path}`;
+    const response = await send(fetchImpl, `${API}${path}`, {
       method,
       headers: { "x-auth-token": token, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
-    });
+    }, label, timeoutMs);
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
-      throw new Error(`Codemagic ${method} ${path}: HTTP ${response.status}${detail ? ` ${detail.slice(0, 300)}` : ""}`);
+      throw new CodemagicError(`${label}: HTTP ${response.status}${detail ? ` ${detail.slice(0, 300)}` : ""}`, { transient: TRANSIENT_STATUS(response.status) });
     }
-    return response.status === 204 ? null : response.json();
+    if (response.status === 204) return null;
+    try {
+      return await response.json();
+    } catch {
+      throw new CodemagicError(`${label}: the answer wasn't JSON`, { transient: true });
+    }
   };
   return {
     start: async ({ appId, workflow, branch, variables }) => {
-      const body = await call("POST", `/apps/${encodeURIComponent(appId)}/builds`, { workflow_id: workflow, branch, environment: { variables } });
+      let body;
+      try {
+        body = await call("POST", `/apps/${encodeURIComponent(appId)}/builds`, { workflow_id: workflow, branch, environment: { variables } });
+      } catch (error) {
+        // Not retried: if the answer was lost, a build may already be running.
+        if (error.transient) error.message += "; a build may have started anyway, so check Codemagic before running this again";
+        throw error;
+      }
       const id = body?.data?.id;
       if (!ID.test(id ?? "")) throw new Error(`Codemagic didn't return a build id (got ${JSON.stringify(id)})`);
       return id;
@@ -47,25 +83,66 @@ export function client({ token, fetchImpl = fetch }) {
   };
 }
 
-export async function waitForBuild(api, id, { timeoutMs, intervalMs = 30_000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, log = console.log }) {
+// Best effort; reports what actually happened instead of assuming the build was cancelled.
+export async function tryCancel(api, id) {
+  try {
+    await api.cancel(id);
+    return `cancelled Codemagic build ${id}`;
+  } catch (error) {
+    return `could not cancel Codemagic build ${id} (${error.message}); cancel it in Codemagic`;
+  }
+}
+
+// Polls until the build finishes. Transient status-read failures (network errors, timeouts, 429,
+// 5xx) are retried with growing pauses, up to maxFailures in a row; the overall deadline still
+// applies. If monitoring gives up or the deadline passes, the build is cancelled (best effort).
+export async function waitForBuild(api, id, {
+  timeoutMs, intervalMs = 30_000, maxFailures = 5, backoffMs = (n) => Math.min(60_000, 5_000 * 2 ** (n - 1)),
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, log = console.log,
+}) {
   const deadline = now() + timeoutMs;
   let last;
+  let failures = 0;
   for (;;) {
-    const build = await api.get(id);
-    if (build.status !== last) log(`Codemagic build ${id}: ${build.status}`);
-    last = build.status;
-    if (build.status === "finished") return build;
-    if (!RUNNING.has(build.status)) throw new Error(`Codemagic build ${id} ended as ${build.status}`);
-    if (now() >= deadline) {
-      await api.cancel(id).catch(() => {});
-      throw new Error(`Codemagic build ${id} didn't finish in time (still ${build.status}); cancelled it`);
+    let build;
+    try {
+      build = await api.get(id);
+      failures = 0;
+    } catch (error) {
+      failures += 1;
+      if (!error.transient || failures >= maxFailures) {
+        throw new Error(`stopped watching Codemagic build ${id} after ${failures} failed status check(s): ${error.message}; ${await tryCancel(api, id)}`);
+      }
+      log(`Codemagic status check failed (${error.message}); retrying (${failures}/${maxFailures - 1}).`);
     }
-    await sleep(intervalMs);
+    if (build) {
+      if (build.status !== last) log(`Codemagic build ${id}: ${build.status}`);
+      last = build.status;
+      if (build.status === "finished") return build;
+      if (!RUNNING.has(build.status)) throw new Error(`Codemagic build ${id} ended as ${build.status}`);
+    }
+    if (now() >= deadline) {
+      throw new Error(`Codemagic build ${id} didn't finish in time (last seen ${last ?? "unknown"}); ${await tryCancel(api, id)}`);
+    }
+    await sleep(build ? intervalMs : backoffMs(failures));
   }
 }
 
 // Downloads every artifact through its short-lived URL. The API token is never sent there.
-export async function downloadArtifacts(build, out, { fetchImpl = fetch, log = console.log } = {}) {
+// The URL is signed, so it never appears in a message: errors only name the artifact.
+async function download(fetchImpl, url, name, timeoutMs) {
+  const response = await send(fetchImpl, url, {}, `downloading ${name}`, timeoutMs);
+  if (!response.ok) throw new CodemagicError(`downloading ${name}: HTTP ${response.status}`, { transient: TRANSIENT_STATUS(response.status) });
+  try {
+    return Buffer.from(await response.arrayBuffer());
+  } catch {
+    throw new CodemagicError(`downloading ${name}: the download broke off or took longer than ${timeoutMs / 60_000} min`, { transient: true });
+  }
+}
+
+export async function downloadArtifacts(build, out, {
+  fetchImpl = fetch, log = console.log, timeoutMs = DOWNLOAD_TIMEOUT_MS, attempts = 3, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+} = {}) {
   const artifacts = build.artifacts ?? [];
   if (artifacts.length === 0) throw new Error(`Codemagic build ${build.id} has no artifacts`);
   await mkdir(out, { recursive: true });
@@ -76,9 +153,17 @@ export async function downloadArtifacts(build, out, { fetchImpl = fetch, log = c
     if (names.has(name)) throw new Error(`two artifacts are named ${name}`);
     names.add(name);
     if (!/^https:\/\//.test(url ?? "")) throw new Error(`${name} has no https download URL`);
-    const response = await fetchImpl(url);
-    if (!response.ok) throw new Error(`downloading ${name}: HTTP ${response.status}`);
-    const bytes = Buffer.from(await response.arrayBuffer());
+    let bytes;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        bytes = await download(fetchImpl, url, name, timeoutMs);
+        break;
+      } catch (error) {
+        if (!error.transient || attempt >= attempts) throw error;
+        log(`${error.message}; retrying (${attempt}/${attempts - 1}).`);
+        await sleep(5_000 * attempt);
+      }
+    }
     if (Number.isInteger(artifact.size_in_bytes) && artifact.size_in_bytes !== bytes.length) {
       throw new Error(`${name} is ${bytes.length} bytes, Codemagic listed ${artifact.size_in_bytes}`);
     }
@@ -103,8 +188,10 @@ async function main(argv) {
     if (!ID.test(id)) return console.log("No Codemagic build was started: nothing to cancel.");
     const build = await api.get(id);
     if (!RUNNING.has(build.status)) return console.log(`Codemagic build ${id} already ${build.status}.`);
-    await api.cancel(id);
-    return console.log(`Cancelled Codemagic build ${id}.`);
+    const outcome = await tryCancel(api, id);
+    console.log(`${outcome[0].toUpperCase()}${outcome.slice(1)}.`);
+    if (outcome.startsWith("could not")) process.exitCode = 1;
+    return;
   }
   if (command !== "run") throw new Error("usage: codemagic.mjs run|cancel ...");
   const appId = process.env.CODEMAGIC_APP_ID;

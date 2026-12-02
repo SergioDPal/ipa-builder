@@ -160,6 +160,12 @@ has the same fixed file names and always contains all of them.
   in AltStore's source format, which SideStore reads. It links to this release's own `Temufy.ipa`
   and `Temufy-icon.png` (Temufy's app icon), and `scripts/release/source.mjs` validates it before
   anything is published. iPhone users add `releases/latest/download/source.json` in SideStore once.
+- **Re-runs: everything or nothing.** Each build job stamps its files with the run attempt, the
+  Temufy commit and the build number (`scripts/release/stamp.mjs`), and publishing (or the dry
+  run) refuses any file not stamped by the current attempt with a matching hash. So **Re-run
+  failed jobs** (or re-running only the publish job) fails on purpose: it would mix files from
+  different attempts, possibly from different Temufy commits. Use **Re-run all jobs** (everything
+  is built again, including one EAS build) or start a new run.
 - **Every file, every time:** a release has `Temufy.ipa`, `Temufy.apk`, `source.json`,
   `Temufy-icon.png` and the four desktop apps, or it isn't published. The pull request dry run
   reports anything missing (the APK, unless the pull request has the `eas-build` label).
@@ -174,11 +180,14 @@ has the same fixed file names and always contains all of them.
   macOS the ad-hoc signature; the Linux job also runs Temufy's packaging tests
   and starts the AppImage until the wizard answers. Starting the Windows and macOS apps is
   checked by hand.
+- **iOS on Intel Macs.** An unsigned `.ipa` doesn't depend on the chip it's built on, so the iOS
+  job runs on `macos-26-intel` (Xcode 26), which got runners when the Apple Silicon pool didn't.
 - **Codemagic fallback for Apple Silicon.** GitHub's hosted macOS arm64 runners (`macos-latest`)
-  are sometimes not available at all: in December 2026 the iOS job never got one, and GitHub
+  are sometimes not available at all: in December 2026 jobs there never got one, and GitHub
   cancels such a job after about 15 minutes with *"The job was not acquired by Runner of type
-  hosted even after multiple attempts"*. For each of the two files built there (`Temufy.ipa` and
-  `Temufy-Setup-macOS-arm64.dmg`) a fallback job then builds it on Codemagic's M2 machines instead:
+  hosted even after multiple attempts"*. For `Temufy-Setup-macOS-arm64.dmg` (which must be built
+  on Apple Silicon) and, if the Intel pool ever runs dry too, `Temufy.ipa`, a fallback job then
+  builds the file on Codemagic's M2 machines instead:
   - **Only for a missing runner.** `scripts/release/runner-check.mjs` reads the GitHub job through
     the Actions API and allows the fallback only when it was cancelled with no runner, no steps
     and that annotation. A job that ran and failed, timed out or was cancelled by a person is
@@ -222,7 +231,7 @@ has the same fixed file names and always contains all of them.
   with **Contents: Read-only**. Checkouts don't keep it on disk (`persist-credentials: false`).
   Publishing uses the workflow's own token, with write access only in the publish job.
 - Tests: `node --test "scripts/release/*.test.mjs"` (the publish script, the build checks, the
-  SideStore source and the Codemagic fallback).
+  SideStore source, the Codemagic fallback and the re-run stamps).
 
 ## 💡 Good to know
 

@@ -102,10 +102,13 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Building Temufy $version from $sha."
 
+  # An unsigned iOS build doesn't depend on the build machine's chip, so it runs on GitHub's Intel
+  # Macs, which have been available when the Apple Silicon pool (macos-latest) wasn't. Xcode 27 is
+  # only on Apple Silicon images; macos-26-intel has the Xcode 26 line ("Select latest" below).
   ios:
     name: iOS (Temufy.ipa)
     needs: resolve
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 60
     env:
       EXPO_PUBLIC_API_BASE_URL: ""
@@ -167,6 +170,21 @@ jobs:
         with:
           name: meta-ios
           path: out/meta/ios-info.json
+          retention-days: 1
+          if-no-files-found: error
+
+      # The publish step only accepts files stamped by this attempt (scripts/release/stamp.mjs).
+      - name: Stamp the files with this run attempt
+        run: |
+          node tools/scripts/release/stamp.mjs write --artifact release-ios --out stamps \
+            --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" out/Temufy.ipa out/Temufy-icon.png
+          node tools/scripts/release/stamp.mjs write --artifact meta-ios --out stamps \
+            --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" out/meta/ios-info.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stamp-ios
+          path: stamps/
           retention-days: 1
           if-no-files-found: error
 
@@ -276,6 +294,20 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      - name: Stamp the file with this run attempt
+        env:
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: >-
+          node tools/scripts/release/stamp.mjs write --artifact release-android --out "$RUNNER_TEMP/stamps"
+          --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" "$RUNNER_TEMP/android/Temufy.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stamp-android
+          path: ${{ runner.temp }}/stamps/
+          retention-days: 1
+          if-no-files-found: error
+
   # Temufy Setup, the desktop app that runs the setup wizard, built with Temufy's own
   # `npm run dist` (desktop/package.json) and unsigned, as Temufy's desktop/README.md describes.
   # Each file is built on its own OS and chip: the bundled Wrangler installs a workerd binary for
@@ -373,18 +405,32 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # The Codemagic fallbacks. Each one runs after its GitHub job unless this workflow was cancelled,
-  # and only does anything when the caller allows Codemagic and runner-check.mjs confirms GitHub
-  # never assigned that job a runner. It starts the Codemagic workflow for this ipa-builder commit,
+      - name: Stamp the file with this run attempt
+        env:
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: >-
+          node tools/scripts/release/stamp.mjs write --artifact "release-$FILE" --out stamps
+          --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" "target/desktop/dist/$FILE"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stamp-${{ matrix.file }}
+          path: stamps/
+          retention-days: 1
+          if-no-files-found: error
+
+  # The Codemagic fallbacks. Each one runs after its GitHub job finished, unless this workflow was
+  # cancelled, and only does anything when the caller allows Codemagic and runner-check.mjs confirms
+  # GitHub never assigned that job a runner (it exits quietly otherwise). It starts the Codemagic workflow for this ipa-builder commit,
   # the resolved Temufy commit and this build number, waits, downloads the files, verifies their
   # provenance and uploads them under the GitHub job's artifact names. If this GitHub run is
   # cancelled meanwhile, the Codemagic build is cancelled too.
   ios-codemagic:
     name: iOS on Codemagic (only if GitHub had no runner)
     needs: [resolve, ios]
-    # GitHub doesn't always report a job it found no runner for as cancelled here, so
-    # runner-check.mjs decides from the job itself.
-    if: ${{ !cancelled() && inputs.codemagic && needs.ios.result != 'success' }}
+    # Not gated on the iOS job's result: GitHub doesn't reliably pass on a never-started job as
+    # cancelled. runner-check.mjs inspects the job itself and decides.
+    if: ${{ !cancelled() && inputs.codemagic && needs.resolve.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     permissions:
@@ -426,6 +472,7 @@ jobs:
         env:
           PERSONAL_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL }}
         run: |
+          scripts/release/unpack-codemagic.sh "$RUNNER_TEMP/codemagic"
           node scripts/release/provenance.mjs verify --provenance "$RUNNER_TEMP/codemagic/build-provenance.json" \
             --dir "$RUNNER_TEMP/codemagic" --temufy-sha "$TEMUFY_SHA" --builder-sha "$BUILDER_SHA" \
             --build-number "$BUILD_NUMBER" --expect Temufy.ipa,Temufy-icon.png,ios-info.json
@@ -450,6 +497,22 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      - name: Stamp the files with this run attempt
+        if: steps.check.outputs.needed == 'true'
+        run: |
+          node scripts/release/stamp.mjs write --artifact release-ios --out "$RUNNER_TEMP/stamps" \
+            --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" "$RUNNER_TEMP/release-ios/Temufy.ipa" "$RUNNER_TEMP/release-ios/Temufy-icon.png"
+          node scripts/release/stamp.mjs write --artifact meta-ios --out "$RUNNER_TEMP/stamps" \
+            --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" "$RUNNER_TEMP/meta-ios/ios-info.json"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.needed == 'true'
+        with:
+          name: stamp-ios
+          path: ${{ runner.temp }}/stamps/
+          retention-days: 1
+          if-no-files-found: error
+
       - name: Cancel the Codemagic build
         if: cancelled() && steps.check.outputs.needed == 'true'
         env:
@@ -459,8 +522,10 @@ jobs:
   desktop-arm64-codemagic:
     name: macOS arm64 Temufy Setup on Codemagic (only if GitHub had no runner)
     needs: [resolve, desktop]
-    # The matrix reports one result for all four builds, so runner-check.mjs looks at the arm64 one.
-    if: ${{ !cancelled() && inputs.codemagic && needs.desktop.result != 'success' }}
+    # Not gated on the desktop jobs' result: a matrix reports one combined result for all four builds,
+    # which can be success even with a never-started arm64 job. runner-check.mjs inspects the arm64
+    # job itself and decides.
+    if: ${{ !cancelled() && inputs.codemagic && needs.resolve.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     permissions:
@@ -500,16 +565,31 @@ jobs:
 
       - name: Verify what Codemagic built
         if: steps.check.outputs.needed == 'true'
-        run: >-
-          node scripts/release/provenance.mjs verify --provenance "$RUNNER_TEMP/codemagic/build-provenance.json"
-          --dir "$RUNNER_TEMP/codemagic" --temufy-sha "$TEMUFY_SHA" --builder-sha "$BUILDER_SHA"
-          --build-number "$BUILD_NUMBER" --expect "$FILE"
+        run: |
+          scripts/release/unpack-codemagic.sh "$RUNNER_TEMP/codemagic"
+          node scripts/release/provenance.mjs verify --provenance "$RUNNER_TEMP/codemagic/build-provenance.json" \
+            --dir "$RUNNER_TEMP/codemagic" --temufy-sha "$TEMUFY_SHA" --builder-sha "$BUILDER_SHA" \
+            --build-number "$BUILD_NUMBER" --expect "$FILE"
 
       - uses: actions/upload-artifact@v4
         if: steps.check.outputs.needed == 'true'
         with:
           name: release-Temufy-Setup-macOS-arm64.dmg
           path: ${{ runner.temp }}/codemagic/Temufy-Setup-macOS-arm64.dmg
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Stamp the file with this run attempt
+        if: steps.check.outputs.needed == 'true'
+        run: >-
+          node scripts/release/stamp.mjs write --artifact "release-$FILE" --out "$RUNNER_TEMP/stamps"
+          --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" "$RUNNER_TEMP/codemagic/$FILE"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.needed == 'true'
+        with:
+          name: stamp-Temufy-Setup-macOS-arm64.dmg
+          path: ${{ runner.temp }}/stamps/
           retention-days: 1
           if-no-files-found: error
 

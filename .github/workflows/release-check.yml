@@ -85,6 +85,20 @@ jobs:
           name: meta-ios
           path: meta
 
+      # Only files built in this attempt, from this commit and build number (scripts/release/stamp.mjs).
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: stamp-*
+          path: stamps
+          merge-multiple: true
+
+      - name: Check every file comes from this run attempt
+        env:
+          TEMUFY_SHA: ${{ needs.build.outputs.sha }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: node scripts/release/stamp.mjs verify --stamps stamps --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" assets meta
+
       # source.json links to this release's own Temufy.ipa and icon, so it's built here, where
       # the tag is known, and validated before anything is published.
       - name: Build source.json

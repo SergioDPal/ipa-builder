@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { client, downloadArtifacts, waitForBuild } from "./codemagic.mjs";
+import { client, CodemagicError, downloadArtifacts, tryCancel, waitForBuild } from "./codemagic.mjs";
 import { makeProvenance, PROVENANCE_FILE, sha256, verifyProvenance } from "./provenance.mjs";
 import { check, decide, findJob, NOT_ACQUIRED } from "./runner-check.mjs";
 
@@ -194,7 +194,7 @@ test("artifacts are downloaded through their own URLs without the API token, siz
   assert.deepEqual(await downloadArtifacts(build, out, { fetchImpl, log: () => {} }), ["Temufy.ipa", "ios-info.json"]);
   assert.deepEqual((await readdir(out)).sort(), ["Temufy.ipa", "ios-info.json"]);
   assert.equal(await readFile(join(out, "Temufy.ipa"), "utf8"), "ipa!");
-  assert.ok(requests.every(({ init }) => init === undefined), "no headers, so no token, go to the download host");
+  assert.ok(requests.every(({ init }) => init.headers === undefined && init.signal instanceof AbortSignal), "no headers, so no token, go to the download host, and each download has a time limit");
 });
 
 test("unsafe artifact names, plain-http URLs, wrong sizes and empty builds are refused", async (t) => {
@@ -206,6 +206,96 @@ test("unsafe artifact names, plain-http URLs, wrong sizes and empty builds are r
   await assert.rejects(attempt([{ name: "a.ipa", size_in_bytes: 9, short_lived_download_url: "https://x/y" }]), /3 bytes, Codemagic listed 9/);
   await assert.rejects(attempt([{ name: "a.ipa", short_lived_download_url: "https://x/1" }, { name: "a.ipa", short_lived_download_url: "https://x/2" }]), /two artifacts/);
   await assert.rejects(attempt([]), /no artifacts/);
+});
+
+// ---- codemagic.mjs: timeouts, retries and cancelling a build nobody is watching. ----
+
+const quiet = { sleep: async () => {}, log: () => {} };
+const transient = (message = "Codemagic GET: HTTP 503") => new CodemagicError(message, { transient: true });
+
+function scriptedApi(script, { cancel = async () => {} } = {}) {
+  const calls = { get: 0, cancel: 0 };
+  return {
+    calls,
+    get: async () => {
+      const next = script[calls.get++];
+      if (next instanceof Error) throw next;
+      return { id: BUILD_ID, status: next };
+    },
+    cancel: async (...args) => { calls.cancel++; return cancel(...args); },
+  };
+}
+
+test("transient status-read failures are retried and the build is still followed to the end", async () => {
+  const api = scriptedApi(["queued", transient(), transient("Codemagic GET: no answer within 30 s"), "building", "finished"]);
+  const pauses = [];
+  const build = await waitForBuild(api, BUILD_ID, { timeoutMs: 3_600_000, sleep: async (ms) => { pauses.push(ms); }, log: () => {} });
+  assert.equal(build.status, "finished");
+  assert.equal(api.calls.cancel, 0, "a build that finished is never cancelled");
+  assert.deepEqual(pauses, [30_000, 5_000, 10_000, 30_000], "growing pauses after failures, the normal interval otherwise");
+});
+
+test("when status reads keep failing, watching stops and the build is cancelled", async () => {
+  const api = scriptedApi(["building", transient(), transient(), transient()]);
+  await assert.rejects(waitForBuild(api, BUILD_ID, { timeoutMs: 3_600_000, maxFailures: 3, ...quiet }),
+    /stopped watching Codemagic build \w+ after 3 failed status check\(s\).*cancelled Codemagic build/);
+  assert.equal(api.calls.cancel, 1);
+});
+
+test("a non-transient status error (for example 401) stops at once and cancels", async () => {
+  const api = scriptedApi([new CodemagicError("Codemagic GET: HTTP 401", { transient: false })]);
+  await assert.rejects(waitForBuild(api, BUILD_ID, { timeoutMs: 3_600_000, ...quiet }), /after 1 failed status check.*HTTP 401.*cancelled Codemagic build/);
+  assert.equal(api.calls.cancel, 1);
+});
+
+test("a failed cancel is reported as failed, not as cancelled", async () => {
+  let clock = 0;
+  const api = scriptedApi(Array(10).fill("building"), { cancel: async () => { throw transient("Codemagic POST: network error"); } });
+  await assert.rejects(waitForBuild(api, BUILD_ID, { timeoutMs: 1000, intervalMs: 600, sleep: async (ms) => { clock += ms; }, now: () => clock, log: () => {} }),
+    (error) => /didn't finish in time/.test(error.message) && /could not cancel Codemagic build .*cancel it in Codemagic/.test(error.message) && !/; cancelled/.test(error.message));
+  assert.equal(await tryCancel({ cancel: async () => {} }, BUILD_ID), `cancelled Codemagic build ${BUILD_ID}`);
+});
+
+test("starting a build is never retried, even after a network error or a 5xx", async () => {
+  for (const failure of [async () => { throw new TypeError("fetch failed"); }, async () => json(503, { message: "unavailable" })]) {
+    let posts = 0;
+    const api = client({ token: "secret-token", fetchImpl: async (...args) => { posts++; return failure(...args); } });
+    await assert.rejects(api.start({ appId: "a", workflow: "w", branch: "main", variables: {} }), /a build may have started anyway/);
+    assert.equal(posts, 1);
+  }
+});
+
+test("requests time out instead of hanging, and errors never contain the token", async () => {
+  const hang = async (url, init) => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason)));
+  const api = client({ token: "secret-token", fetchImpl: hang, timeoutMs: 20 });
+  // AbortSignal.timeout doesn't keep Node running by itself; a real run has other work pending.
+  const keepAlive = setInterval(() => {}, 5);
+  const error = await api.get(BUILD_ID).catch((e) => e).finally(() => clearInterval(keepAlive));
+  assert.match(error.message, /no answer within 0.02 s/);
+  assert.equal(error.transient, true);
+  assert.ok(!error.message.includes("secret-token"));
+});
+
+test("downloads are retried a bounded number of times, and errors never contain the signed URL", async (t) => {
+  const out = await temp(t);
+  const url = "https://storage.example/x/Temufy.ipa?X-Signature=very-secret";
+  const build = { id: BUILD_ID, artifacts: [{ name: "Temufy.ipa", size_in_bytes: 4, short_lived_download_url: url }] };
+  let tries = 0;
+  const flaky = async () => (++tries < 3 ? { ok: false, status: 502 } : { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode("ipa!").buffer });
+  await downloadArtifacts(build, out, { fetchImpl: flaky, ...quiet });
+  assert.equal(tries, 3);
+
+  tries = 0;
+  const broken = async () => { tries++; throw new TypeError(`fetch failed for ${url}`); };
+  const error = await downloadArtifacts(build, out, { fetchImpl: broken, ...quiet }).catch((e) => e);
+  assert.equal(tries, 3, "three attempts, then give up");
+  assert.match(error.message, /downloading Temufy.ipa: network error/);
+  assert.ok(!error.message.includes("X-Signature") && !error.message.includes("storage.example"));
+
+  tries = 0;
+  const forbidden = async () => { tries++; return { ok: false, status: 403 }; };
+  await assert.rejects(downloadArtifacts(build, out, { fetchImpl: forbidden, ...quiet }), /HTTP 403/);
+  assert.equal(tries, 1, "a 403 isn't transient: no retry");
 });
 
 // ---- release-build.yml wiring: the fallbacks replace exactly the GitHub jobs they're named after. ----
@@ -223,14 +313,18 @@ test("each Codemagic fallback checks a real GitHub job, stays off when cancelled
   assert.match(jobs.desktop, /\n    name: Desktop \(\$\{\{ matrix\.file \}\}\)\n/);
 
   const expected = {
-    "ios-codemagic": { needs: "ios", job: "iOS (Temufy.ipa)", workflow: "temufy-ios", artifacts: ["release-ios", "meta-ios"] },
-    "desktop-arm64-codemagic": { needs: "desktop", job: "Desktop (Temufy-Setup-macOS-arm64.dmg)", workflow: "temufy-setup-macos-arm64", artifacts: ["release-Temufy-Setup-macOS-arm64.dmg"] },
+    "ios-codemagic": { needs: "ios", job: "iOS (Temufy.ipa)", workflow: "temufy-ios", artifacts: ["release-ios", "meta-ios", "stamp-ios"] },
+    "desktop-arm64-codemagic": { needs: "desktop", job: "Desktop (Temufy-Setup-macOS-arm64.dmg)", workflow: "temufy-setup-macos-arm64", artifacts: ["release-Temufy-Setup-macOS-arm64.dmg", "stamp-Temufy-Setup-macOS-arm64.dmg"] },
   };
   for (const [name, want] of Object.entries(expected)) {
     const block = jobs[name];
     assert.ok(block, name);
     const condition = block.match(/\n    if: (.+)\n/)[1];
-    assert.match(condition, /^\$\{\{ !cancelled\(\) && inputs\.codemagic && needs\./, `${name} never runs in a cancelled run or without the opt-in`);
+    // Exactly this: never in a cancelled run, only with the opt-in, only once the commit is
+    // resolved, and never decided by the GitHub job's (or the matrix's combined) result, which
+    // GitHub doesn't report reliably for a job that never started. runner-check.mjs decides.
+    assert.equal(condition, "${{ !cancelled() && inputs.codemagic && needs.resolve.result == 'success' }}", name);
+    assert.doesNotMatch(block, new RegExp(`needs\\.${want.needs}\\.result`), `${name} must not read needs.${want.needs}.result`);
     assert.match(block, new RegExp(`needs: \\[resolve, ${want.needs}\\]`));
     const checked = block.match(/runner-check\.mjs --job "([^"]+)"/)[1];
     assert.equal(checked, want.job);
@@ -244,4 +338,64 @@ test("each Codemagic fallback checks a real GitHub job, stays off when cancelled
     assert.match(block, /permissions:\n      contents: read\n      actions: read\n      checks: read\n/);
   }
   assert.ok(workflow.includes('name: release-${{ matrix.file }}'), "the GitHub desktop artifacts are named release-<file>");
+
+  // Every job that uploads release files also stamps them (stamp.mjs write) and uploads the stamp,
+  // and both places that assemble files check the stamps first.
+  for (const [name, block] of Object.entries(jobs)) {
+    if (!/\n          name: (release-|meta-ios)/.test(block)) continue;
+    assert.match(block, /stamp\.mjs write/, `${name} stamps its files`);
+    assert.match(block, /\n          name: stamp-/, `${name} uploads its stamp`);
+  }
+  for (const file of ["release.yml", "release-check.yml"]) {
+    const caller = await readFile(join(root, ".github", "workflows", file), "utf8");
+    const verify = caller.indexOf("stamp.mjs verify");
+    assert.ok(verify > 0, `${file} verifies stamps`);
+    assert.ok(verify < caller.indexOf("node scripts/release/source.mjs") && verify < caller.indexOf("node scripts/release/publish.mjs"), `${file} verifies before building source.json or publishing`);
+    assert.match(caller, /pattern: stamp-\*/);
+  }
+});
+
+// ---- unpack-codemagic.sh: Codemagic's bundled small artifacts. ----
+
+test("Codemagic's artifacts zip is flattened next to the big files, and clashes are refused", async (t) => {
+  const { spawnSync } = await import("node:child_process");
+  const { dirname } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const script = join(dirname(fileURLToPath(import.meta.url)), "unpack-codemagic.sh");
+  const zipUp = async (dir, zipName, files) => {
+    const src = await temp(t);
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(join(src, path, ".."), { recursive: true });
+      await writeFile(join(src, path), content);
+    }
+    const result = spawnSync("zip", ["-qr", join(dir, zipName), ...Object.keys(files).map((p) => p.split("/")[0])].filter((v, i, a) => a.indexOf(v) === i), { cwd: src });
+    assert.equal(result.status, 0, String(result.stderr));
+  };
+  const run = (dir) => spawnSync("bash", [script, dir], { encoding: "utf8" });
+
+  // The layout of the real ipa-builder_3_artifacts.zip from codemagic.yaml's artifacts.
+  const dir = await temp(t);
+  await writeFile(join(dir, "Temufy.ipa"), "ipa");
+  await zipUp(dir, "ipa-builder_3_artifacts.zip", { "out/Temufy-icon.png": "png", "out/meta/ios-info.json": "{}", "out/build-provenance.json": "{}" });
+  const ok = run(dir);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.deepEqual((await readdir(dir)).sort(), ["Temufy-icon.png", "Temufy.ipa", "build-provenance.json", "ios-info.json"]);
+
+  const clash = await temp(t);
+  await writeFile(join(clash, "Temufy.ipa"), "the big one");
+  await zipUp(clash, "x_1_artifacts.zip", { "out/Temufy.ipa": "another one" });
+  const refused = run(clash);
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stdout, /Temufy.ipa already exists/);
+  assert.equal(await readFile(join(clash, "Temufy.ipa"), "utf8"), "the big one", "nothing overwritten");
+
+  const twice = await temp(t);
+  await zipUp(twice, "x_1_artifacts.zip", { "a/info.json": "1", "b/info.json": "2" });
+  const dupes = run(twice);
+  assert.notEqual(dupes.status, 0);
+  assert.match(dupes.stdout, /several files named: info.json/);
+
+  const none = await temp(t);
+  await writeFile(join(none, "Temufy-Setup-macOS-arm64.dmg"), "dmg");
+  assert.equal(run(none).status, 0, "nothing to unpack is fine");
 });
