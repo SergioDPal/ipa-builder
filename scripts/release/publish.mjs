@@ -1,4 +1,4 @@
-// Publishes one Temufy release with fixed asset names (see README, "Temufy public releases").
+// Publishes one Hamstr release with fixed asset names (see README, "Hamstr public releases").
 //
 // Order, so a failure never silently changes what releases/latest/download/<file> serves:
 //   1. Check the built files: every required name present and non-empty, nothing unexpected.
@@ -29,22 +29,22 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-export const SHORTCUT = "Temufy-Auto-Refresh.shortcut";
+export const SHORTCUT = "Hamstr-Auto-Refresh.shortcut";
 
 // Every public release must contain all of these: the setup wizard links to each one under
 // releases/latest/download/ (source.json links to the .ipa and icon of its own release). A run
-// missing any of them never publishes; the dry run reports what's missing (Temufy.apk, unless the
+// missing any of them never publishes; the dry run reports what's missing (Hamstr.apk, unless the
 // pull request has the eas-build label). release-build.yml builds the four desktop apps under
 // these exact names (checked by build-checks.test.mjs).
 export const REQUIRED_ASSETS = Object.freeze([
-  "Temufy.ipa",
-  "Temufy.apk",
+  "Hamstr.ipa",
+  "Hamstr.apk",
   "source.json",
-  "Temufy-icon.png",
-  "Temufy-Setup-Windows.exe",
-  "Temufy-Setup-macOS-arm64.dmg",
-  "Temufy-Setup-macOS-x64.dmg",
-  "Temufy-Setup-Linux.AppImage",
+  "Hamstr-icon.png",
+  "Hamstr-Music-Windows.exe",
+  "Hamstr-Music-macOS-arm64.dmg",
+  "Hamstr-Music-macOS-x64.dmg",
+  "Hamstr-Music-Linux.AppImage",
 ]);
 export const OPTIONAL_ASSETS = Object.freeze([SHORTCUT]);
 
@@ -80,7 +80,7 @@ export function notOlderPublished(releases, version, exceptTag) {
 }
 
 const notNewerMessage = (version, tags) =>
-  `SideStore only offers an update when the version goes up, and ${tags.join(", ")} already has version ${version.join(".")} or higher. Raise "version" in Temufy's app.json, then start a new run.`;
+  `SideStore only offers an update when the version goes up, and ${tags.join(", ")} already has version ${version.join(".")} or higher. Raise "version" in Hamstr's app.json, then start a new run.`;
 
 // The publish request's outcome couldn't be confirmed either way.
 export class UnknownOutcomeError extends Error {}
@@ -283,9 +283,9 @@ async function publishDraft({ api, draft, tag, assets, log }) {
 export async function dryRun({ api, dir, tag, version, required = REQUIRED_ASSETS, optional = OPTIONAL_ASSETS, log = console.log }) {
   await carryOverShortcut({ api, dir, log });
   if (version !== undefined) {
-    // Reported, not failed: between releases Temufy's version is normally the published one.
+    // Reported, not failed: between releases Hamstr's version is normally the published one.
     const parsed = versionOfTag(`v${version}-0`);
-    if (parsed === null) throw new Error(`Temufy's version ${version} isn't x.y.z; SideStore couldn't order releases.`);
+    if (parsed === null) throw new Error(`Hamstr's version ${version} isn't x.y.z; SideStore couldn't order releases.`);
     const notOlder = notOlderPublished(await api.listReleases(), parsed, null);
     if (notOlder.length > 0) log(`A real run would refuse to publish: ${notNewerMessage(parsed, notOlder)}`);
   }
@@ -300,10 +300,10 @@ export async function dryRun({ api, dir, tag, version, required = REQUIRED_ASSET
 
 export function releaseText({ version, temufySha, runNumber }) {
   return {
-    name: `Temufy ${version} (build ${runNumber})`,
+    name: `Hamstr ${version} (build ${runNumber})`,
     body: [
-      `Temufy ${version}, built from Temufy commit ${temufySha}.`,
-      "Unsigned builds for people who run their own Temufy backend: the app asks for your own Worker URL.",
+      `Hamstr ${version}, built from Hamstr commit ${temufySha}.`,
+      "Unsigned builds for people who run their own Hamstr backend: the app asks for your own Worker URL.",
     ].join("\n\n"),
   };
 }
@@ -325,7 +325,7 @@ async function main() {
     await dryRun({ api, dir, tag: values.tag, version: values.version });
     return;
   }
-  if (!values.tag.startsWith(`v${values.version}-`)) throw new Error(`--tag must start with v${values.version}- (the Temufy version being published).`);
+  if (!values.tag.startsWith(`v${values.version}-`)) throw new Error(`--tag must start with v${values.version}- (the Hamstr version being published).`);
   await carryOverShortcut({ api, dir });
   const runNumber = runNumberOf(values.tag);
   if (runNumber === null || String(runNumber) !== process.env.GITHUB_RUN_NUMBER) throw new Error(`--tag must end with this run's number (GITHUB_RUN_NUMBER ${process.env.GITHUB_RUN_NUMBER}).`);

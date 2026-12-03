@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Public builds are for people who run their own Temufy backend, so no Worker URL may be baked in.
+# Public builds are for people who run their own Hamstr backend, so no Worker URL may be baked in.
 #
-#   public-build-check.sh preflight <Temufy checkout>
+#   public-build-check.sh preflight <Hamstr checkout>
 #       Before building: EXPO_PUBLIC_API_BASE_URL must be empty, and the checkout must not have
 #       an env file Expo would load (.env, .env.local, .env.<mode>...; .env.example is a template).
-#   public-build-check.sh built <Temufy.ipa | Temufy.apk | unpacked app folder>
+#   public-build-check.sh built <Hamstr.ipa | Hamstr.apk | unpacked app folder>
 #       After building: searches every file of the app for PERSONAL_URL (the repo variable
 #       build-ipa.yml uses for the personal build). An .ipa or .apk is unzipped first; a folder
 #       (the desktop app before electron-builder compresses it into an installer) is searched as
@@ -13,7 +13,7 @@ set -euo pipefail
 
 case "${1:-}" in
   preflight)
-    dir="${2:?usage: public-build-check.sh preflight <Temufy checkout>}"
+    dir="${2:?usage: public-build-check.sh preflight <Hamstr checkout>}"
     if [ -n "${EXPO_PUBLIC_API_BASE_URL:-}" ]; then
       echo "::error::Public builds must not contain a Worker URL (EXPO_PUBLIC_API_BASE_URL must be empty)."
       exit 1
@@ -21,13 +21,13 @@ case "${1:-}" in
     for file in "$dir"/.env "$dir"/.env.*; do
       [ -e "$file" ] || continue
       [ "$(basename "$file")" = ".env.example" ] && continue
-      echo "::error::The Temufy checkout contains $(basename "$file"); public builds must not read one."
+      echo "::error::The Hamstr checkout contains $(basename "$file"); public builds must not read one."
       exit 1
     done
     echo "No Worker URL configured: users enter their own."
     ;;
   built)
-    app="${2:?usage: public-build-check.sh built <Temufy.ipa | Temufy.apk | unpacked app folder>}"
+    app="${2:?usage: public-build-check.sh built <Hamstr.ipa | Hamstr.apk | unpacked app folder>}"
     if [ -d "$app" ]; then
       if [ -z "$(find "$app" -type f -print -quit)" ]; then
         echo "::error::$app has no files."
@@ -62,7 +62,7 @@ case "${1:-}" in
     fi
     ;;
   *)
-    echo "usage: public-build-check.sh preflight <Temufy checkout> | built <Temufy.ipa | Temufy.apk | unpacked app folder>" >&2
+    echo "usage: public-build-check.sh preflight <Hamstr checkout> | built <Hamstr.ipa | Hamstr.apk | unpacked app folder>" >&2
     exit 2
     ;;
 esac

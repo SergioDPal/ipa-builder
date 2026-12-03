@@ -10,8 +10,8 @@ import { buildSource, checkIdentity, ICON_ASSET, validateInfo, validateSource } 
 
 const here = dirname(fileURLToPath(import.meta.url));
 const INFO = Object.freeze({
-  name: "Temufy",
-  bundleIdentifier: "com.sergiodpsteam.temufy",
+  name: "Hamstr",
+  bundleIdentifier: "com.myhamstr.app",
   version: "1.0.0",
   buildVersion: "12",
   minOSVersion: "15.1",
@@ -27,19 +27,19 @@ async function temp(t) {
   return dir;
 }
 
-test("source.json lists Temufy from the built app, with this release's own download links", () => {
+test("source.json lists Hamstr from the built app, with this release's own download links", () => {
   const source = build();
   assert.deepEqual(validateSource(source), []);
-  assert.equal(source.name, "Temufy");
+  assert.equal(source.name, "Hamstr");
   const [app] = source.apps;
-  assert.equal(app.bundleIdentifier, "com.sergiodpsteam.temufy");
+  assert.equal(app.bundleIdentifier, "com.myhamstr.app");
   assert.equal(app.developerName, "SergioDPal");
   assert.deepEqual(app.versions, [{
     version: "1.0.0",
     buildVersion: "12",
     date: "2026-11-30",
     size: 18_000_000,
-    downloadURL: "https://github.com/SergioDPal/ipa-builder/releases/download/v1.0.0-12/Temufy.ipa",
+    downloadURL: "https://github.com/SergioDPal/ipa-builder/releases/download/v1.0.0-12/Hamstr.ipa",
     minOSVersion: "15.1",
   }]);
   assert.equal(app.iconURL, `https://github.com/SergioDPal/ipa-builder/releases/download/v1.0.0-12/${ICON_ASSET}`);
@@ -56,7 +56,7 @@ test("the description points people to their own setup, never a shared server", 
 
 test("tags are encoded in links, and a missing minimum iOS version is simply left out", () => {
   const source = buildSource({ info: { ...INFO, minOSVersion: undefined }, ipaSize: 1, tag: "v1.0.0-dry run", repository: "o/r", date: "2026-11-30", ...IDENTITY });
-  assert.equal(source.apps[0].versions[0].downloadURL, "https://github.com/o/r/releases/download/v1.0.0-dry%20run/Temufy.ipa");
+  assert.equal(source.apps[0].versions[0].downloadURL, "https://github.com/o/r/releases/download/v1.0.0-dry%20run/Hamstr.ipa");
   assert.equal("minOSVersion" in source.apps[0].versions[0], false);
   assert.deepEqual(validateSource(source), []);
 });
@@ -71,7 +71,7 @@ test("app info that can't describe the app stops the build", () => {
     [{ minOSVersion: "fifteen" }, /minOSVersion isn't a version/],
     [{ entitlements: "none" }, /entitlements must be a list/],
     [{ privacy: { NSMicrophoneUsageDescription: "" } }, /has no text/],
-    [{ privacy: { CFBundleName: "Temufy" } }, /isn't a usage description/],
+    [{ privacy: { CFBundleName: "Hamstr" } }, /isn't a usage description/],
   ]) {
     assert.throws(() => build(overrides), problem, JSON.stringify(overrides));
   }
@@ -79,9 +79,10 @@ test("app info that can't describe the app stops the build", () => {
   assert.throws(() => buildSource({ info: INFO, ipaSize: 1, tag: "", repository: "o/r", date: "2026-11-30", ...IDENTITY }), /tag is required/);
 });
 
-test("the built app must be the version and build the release was made as", () => {
+test("the built app must have the public bundle ID and match the release version and build", () => {
   assert.deepEqual(checkIdentity(INFO, IDENTITY), []);
   for (const [info, identity, problem] of [
+    [{ ...INFO, bundleIdentifier: "com.sergiodpsteam.temufy" }, IDENTITY, /the app bundle ID is com\.sergiodpsteam\.temufy, expected com\.myhamstr\.app/],
     [{ ...INFO, version: "1.0.1" }, IDENTITY, /the app is version 1\.0\.1, not 1\.0\.0/],
     [{ ...INFO, buildVersion: "1" }, IDENTITY, /the app is build 1, not 12/],
     [INFO, { ...IDENTITY, buildNumber: "0" }, /isn't a positive whole number/],
@@ -106,7 +107,7 @@ test("successive releases get increasing build numbers, and a rerun gets the sam
   assert.deepEqual(rerun, first);
   assert.equal(next.apps[0].versions[0].version, "1.0.1");
   assert.ok(Number(next.apps[0].versions[0].buildVersion) > Number(first.apps[0].versions[0].buildVersion));
-  assert.match(next.apps[0].versions[0].downloadURL, /\/v1\.0\.1-13\/Temufy\.ipa$/);
+  assert.match(next.apps[0].versions[0].downloadURL, /\/v1\.0\.1-13\/Hamstr\.ipa$/);
 });
 
 test("the validator catches every required field AltStore lists", () => {
@@ -130,19 +131,19 @@ test("the validator catches every required field AltStore lists", () => {
 test("the command writes a valid source.json for the built .ipa", async (t) => {
   const dir = await temp(t);
   await writeFile(join(dir, "ios-info.json"), JSON.stringify(INFO));
-  await writeFile(join(dir, "Temufy.ipa"), Buffer.alloc(1234));
-  const result = spawnSync(process.execPath, [join(here, "source.mjs"), "--info", join(dir, "ios-info.json"), "--ipa", join(dir, "Temufy.ipa"), "--tag", "v1.0.0-12", "--version", "1.0.0", "--build", "12", "--out", join(dir, "source.json")], {
+  await writeFile(join(dir, "Hamstr.ipa"), Buffer.alloc(1234));
+  const result = spawnSync(process.execPath, [join(here, "source.mjs"), "--info", join(dir, "ios-info.json"), "--ipa", join(dir, "Hamstr.ipa"), "--tag", "v1.0.0-12", "--version", "1.0.0", "--build", "12", "--out", join(dir, "source.json")], {
     encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: "SergioDPal/ipa-builder" },
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /com\.sergiodpsteam\.temufy 1\.0\.0 \(12\), 1234 bytes, 0 entitlements, 1 privacy descriptions/);
+  assert.match(result.stdout, /com\.myhamstr\.app 1\.0\.0 \(12\), 1234 bytes, 0 entitlements, 1 privacy descriptions/);
   const source = JSON.parse(await readFile(join(dir, "source.json"), "utf8"));
   assert.deepEqual(validateSource(source), []);
   assert.equal(source.apps[0].versions[0].size, 1234);
   assert.match(source.apps[0].versions[0].date, /^\d{4}-\d{2}-\d{2}$/);
 
   await writeFile(join(dir, "ios-info.json"), JSON.stringify({ ...INFO, bundleIdentifier: "" }));
-  const bad = spawnSync(process.execPath, [join(here, "source.mjs"), "--info", join(dir, "ios-info.json"), "--ipa", join(dir, "Temufy.ipa"), "--tag", "v1.0.0-12", "--version", "1.0.0", "--build", "12", "--out", join(dir, "bad.json")], {
+  const bad = spawnSync(process.execPath, [join(here, "source.mjs"), "--info", join(dir, "ios-info.json"), "--ipa", join(dir, "Hamstr.ipa"), "--tag", "v1.0.0-12", "--version", "1.0.0", "--build", "12", "--out", join(dir, "bad.json")], {
     encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: "SergioDPal/ipa-builder" },
   });
   assert.equal(bad.status, 1);
@@ -162,16 +163,16 @@ async function iosTools(t, { signed = null } = {}) {
 }
 
 async function fakeApp(t, plist) {
-  const app = join(await temp(t), "Temufy.app");
+  const app = join(await temp(t), "Hamstr.app");
   await mkdir(app);
   if (plist) await writeFile(join(app, "Info.plist"), JSON.stringify(plist));
   return app;
 }
 
 const PLIST = {
-  CFBundleDisplayName: "Temufy",
-  CFBundleName: "Temufy",
-  CFBundleIdentifier: "com.sergiodpsteam.temufy",
+  CFBundleDisplayName: "Hamstr",
+  CFBundleName: "Hamstr",
+  CFBundleIdentifier: "com.myhamstr.app",
   CFBundleShortVersionString: "1.0.0",
   CFBundleVersion: "7",
   MinimumOSVersion: "15.1",
@@ -187,17 +188,17 @@ test("ios-info reads the app's identity and privacy texts, and an unsigned app h
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const info = JSON.parse(await readFile(out, "utf8"));
   assert.deepEqual(info, {
-    name: "Temufy", bundleIdentifier: "com.sergiodpsteam.temufy", version: "1.0.0", buildVersion: "7", minOSVersion: "15.1",
+    name: "Hamstr", bundleIdentifier: "com.myhamstr.app", version: "1.0.0", buildVersion: "7", minOSVersion: "15.1",
     privacy: { NSMicrophoneUsageDescription: "Allow $(PRODUCT_NAME) to access your microphone" }, entitlements: [],
   });
   assert.deepEqual(validateInfo(info), []);
-  assert.match(result.stdout, /iOS app: com\.sergiodpsteam\.temufy 1\.0\.0 \(7\), iOS 15\.1\+, 1 privacy descriptions, 0 entitlements/);
+  assert.match(result.stdout, /iOS app: com\.myhamstr\.app 1\.0\.0 \(7\), iOS 15\.1\+, 1 privacy descriptions, 0 entitlements/);
 });
 
 test("ios-info lists the entitlements a signed app carries", async (t) => {
   const app = await fakeApp(t, PLIST);
   const out = join(dirname(app), "info.json");
-  const tools = await iosTools(t, { signed: { "application-identifier": "X.com.sergiodpsteam.temufy", "get-task-allow": true } });
+  const tools = await iosTools(t, { signed: { "application-identifier": "X.com.myhamstr.app", "get-task-allow": true } });
   const result = spawnSync("bash", [join(here, "ios-info.sh"), app, out], { encoding: "utf8", env: { ...process.env, ...tools } });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(JSON.parse(await readFile(out, "utf8")).entitlements, ["application-identifier", "get-task-allow"]);

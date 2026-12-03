@@ -1,13 +1,13 @@
-# Codemagic builds for the Temufy release, used only as a fallback: release-build.yml starts one
+# Codemagic builds for the Hamstr release, used only as a fallback: release-build.yml starts one
 # through the Codemagic API when GitHub never assigns a runner to the matching macOS arm64 job
 # (scripts/release/runner-check.mjs). They build with the same scripts as the GitHub jobs and record
 # what they built in build-provenance.json, which the GitHub job verifies before using the files.
 # No signing credentials, no publishing, no automatic triggers.
 #
 # Started with these environment variables (scripts/release/codemagic.mjs):
-#   TEMUFY_SHA    the full Temufy commit the release run resolved
+#   TEMUFY_SHA    the full Hamstr commit the release run resolved
 #   BUILD_NUMBER  the release run's build number
-# The github_credentials group holds CROSS_REPO_TOKEN (read-only Temufy access) and PERSONAL_URL
+# The github_credentials group holds CROSS_REPO_TOKEN (read-only Hamstr access) and PERSONAL_URL
 # (the maintainer's Worker URL, searched for and never printed).
 definitions:
   environment: &environment
@@ -18,7 +18,7 @@ definitions:
     cocoapods: default
   scripts:
     - &fetch_temufy
-      name: Check the inputs and fetch the Temufy commit
+      name: Check the inputs and fetch the Hamstr commit
       script: |
         #!/usr/bin/env bash
         set -euo pipefail
@@ -58,13 +58,13 @@ definitions:
 
 workflows:
   temufy-ios:
-    name: Temufy.ipa (fallback for GitHub's macOS runners)
+    name: Hamstr.ipa (fallback for GitHub's macOS runners)
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment: *environment
     scripts:
       - *fetch_temufy
-      - name: Build Temufy.ipa
+      - name: Build Hamstr.ipa
         script: |
           #!/usr/bin/env bash
           set -euo pipefail
@@ -77,32 +77,32 @@ workflows:
           set -euo pipefail
           unset EXPO_PUBLIC_API_BASE_URL CROSS_REPO_TOKEN
           cd "$CM_BUILD_DIR"
-          bash scripts/release/public-build-check.sh built out/Temufy.ipa
+          bash scripts/release/public-build-check.sh built out/Hamstr.ipa
           unset PERSONAL_URL
           node scripts/release/provenance.mjs write --out out/build-provenance.json \
             --temufy-sha "$TEMUFY_SHA" --builder-sha "$(git rev-parse HEAD)" --build-number "$BUILD_NUMBER" \
-            out/Temufy.ipa out/Temufy-icon.png out/meta/ios-info.json
+            out/Hamstr.ipa out/Hamstr-icon.png out/meta/ios-info.json
     artifacts:
-      - out/Temufy.ipa
-      - out/Temufy-icon.png
+      - out/Hamstr.ipa
+      - out/Hamstr-icon.png
       - out/meta/ios-info.json
       - out/build-provenance.json
 
   temufy-setup-macos-arm64:
-    name: Temufy-Setup-macOS-arm64.dmg (fallback for GitHub's macOS runners)
+    name: Hamstr-Music-macOS-arm64.dmg (fallback for GitHub's macOS runners)
     instance_type: mac_mini_m2
     max_build_duration: 45
     environment: *environment
     scripts:
       - *fetch_temufy
-      - name: Build Temufy Setup for Apple Silicon
+      - name: Build Hamstr Music for Apple Silicon
         script: |
           #!/usr/bin/env bash
           set -euo pipefail
           unset EXPO_PUBLIC_API_BASE_URL CROSS_REPO_TOKEN
           cd "$CM_BUILD_DIR"
-          bash scripts/release/build-desktop.sh target Temufy-Setup-macOS-arm64.dmg arm64 \
-            "dist/mac-arm64/Temufy Setup.app/Contents/Resources"
+          bash scripts/release/build-desktop.sh target Hamstr-Music-macOS-arm64.dmg arm64 \
+            "dist/mac-arm64/Hamstr Music.app/Contents/Resources"
       - name: Record provenance
         script: |
           #!/usr/bin/env bash
@@ -111,7 +111,7 @@ workflows:
           cd "$CM_BUILD_DIR"
           node scripts/release/provenance.mjs write --out target/desktop/dist/build-provenance.json \
             --temufy-sha "$TEMUFY_SHA" --builder-sha "$(git rev-parse HEAD)" --build-number "$BUILD_NUMBER" \
-            target/desktop/dist/Temufy-Setup-macOS-arm64.dmg
+            target/desktop/dist/Hamstr-Music-macOS-arm64.dmg
     artifacts:
-      - target/desktop/dist/Temufy-Setup-macOS-arm64.dmg
+      - target/desktop/dist/Hamstr-Music-macOS-arm64.dmg
       - target/desktop/dist/build-provenance.json

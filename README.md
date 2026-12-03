@@ -120,14 +120,14 @@ Prefer clicking? Go to the **Actions** tab of your copy of this repo →
 
 When it finishes (~10-15 min), open that run → **Artifacts** → download the `.ipa`.
 
-## 📦 Temufy public releases
+## 📦 Hamstr public releases
 
-Temufy's setup wizard links to `releases/latest/download/<file>` here, so every public release
+Hamstr's setup wizard links to `releases/latest/download/<file>` here, so every public release
 has the same fixed file names and always contains all of them.
 
 | Workflow | What it does |
 |---|---|
-| `release-build.yml` | Shared, read-only build. Resolves the Temufy ref **once** to a full commit SHA and builds every platform from it. |
+| `release-build.yml` | Shared, read-only build. Resolves the Hamstr ref **once** to a full commit SHA and builds every platform from it. |
 | `release.yml` | **Actions → Release → Run workflow** (or `gh workflow run release.yml --repo SergioDPal/ipa-builder -f ref=main`). Only the owner, only from `main`. Builds, then publishes. |
 | `release-check.yml` | Pull requests that touch the release: tests, a full build and a dry run. It can't publish. |
 | `codemagic.yaml` | Fallback builds of the two Apple Silicon files on Codemagic, started only by `release-build.yml` (see below). |
@@ -141,24 +141,26 @@ has the same fixed file names and always contains all of them.
   are never re-run (see **Re-runs** below), so recovery is a new run, which needs a higher
   version if the old one was published after all. A published release is never deleted or changed.
 - **Newest wins, by run number.** Tags look like `v<app version>-<run number>`, and the release
-  notes record the full Temufy commit. The release workflow runs one at a time across all refs,
+  notes record the full Hamstr commit. The release workflow runs one at a time across all refs,
   and a run older than the newest published release refuses to publish, so a slow old run can't
   replace a newer release.
-- **Every release needs a higher Temufy version.** SideStore only offers an update when the
-  app's version (`x.y.z`, the `version` in Temufy's `app.json`) is higher than the installed one;
+- **Every release needs a higher Hamstr version.** SideStore only offers an update when the
+  app's version (`x.y.z`, the `version` in Hamstr's `app.json`) is higher than the installed one;
   a higher build number alone isn't offered on its stable channel. So before each release, raise
-  `version` in Temufy's `app.json` (for example `1.0.0` → `1.0.1`), even when only another
+  `version` in Hamstr's `app.json` (for example `1.0.0` → `1.0.1`), even when only another
   platform changed. A run whose version isn't higher than every published release refuses to
   publish, and the pull request dry run reports when that would happen. The iOS build number
   (`CFBundleVersion`) is the release run's number, higher for each new run.
 - **Going back to an older release** is a separate, manual operation: on the Releases page, edit
   the older release and tick **Set as the latest release**. SideStore won't offer it to iPhones
-  that already have a newer version. To ship older Temufy code as a new release instead, build it
-  from a Temufy branch whose `app.json` has a higher version than any published release.
+  that already have a newer version. To ship older Hamstr code as a new release instead, build it
+  from a Hamstr branch whose `app.json` has a higher version than any published release.
 - **SideStore source (`source.json`):** built in the publish step from the details of the built
   app (`scripts/release/ios-info.sh` reads its `Info.plist` and entitlements on the macOS runner),
-  in AltStore's source format, which SideStore reads. It links to this release's own `Temufy.ipa`
-  and `Temufy-icon.png` (Temufy's app icon), and `scripts/release/source.mjs` validates it before
+  in AltStore's source format, which SideStore reads. The shared iOS build sets and verifies
+  `com.myhamstr.app`, and the source generator also verifies that bundle ID. The source links to
+  this release's own `Hamstr.ipa`
+  and `Hamstr-icon.png` (Hamstr's app icon), and `scripts/release/source.mjs` validates it before
   anything is published. iPhone users add `releases/latest/download/source.json` in SideStore once.
 - **Re-runs: never. Recover with a fresh run.** Re-running a release run, whole or in part
   (**Re-run all jobs**, **Re-run failed jobs**, or one job), is refused before anything is built:
@@ -168,21 +170,21 @@ has the same fixed file names and always contains all of them.
   fallbacks) is skipped on any attempt but the first. If a new build is really needed, start a
   **new run**; it builds everything again and uses build quota: GitHub minutes, one EAS build
   when Android is on, and Codemagic minutes if a fallback runs. As a last check, each build job
-  also stamps its files with the run attempt, the Temufy commit and the build number
+  also stamps its files with the run attempt, the Hamstr commit and the build number
   (`scripts/release/stamp.mjs`), and publishing (or the dry run) refuses any file not stamped by
   the current attempt with a matching hash. A published release is never changed either way.
-- **Every file, every time:** a release has `Temufy.ipa`, `Temufy.apk`, `source.json`,
-  `Temufy-icon.png` and the four desktop apps, or it isn't published. The pull request dry run
+- **Every file, every time:** a release has `Hamstr.ipa`, `Hamstr.apk`, `source.json`,
+  `Hamstr-icon.png` and the four desktop apps, or it isn't published. The pull request dry run
   reports anything missing (the APK, unless the pull request has the `eas-build` label).
-- **Temufy Setup (desktop):** built with Temufy's `npm run dist` on each system's own runner,
+- **Hamstr Music (desktop):** built with Hamstr's `npm run dist` on each system's own runner,
   because the bundled Wrangler installs a `workerd` binary for the machine it's installed on:
-  `Temufy-Setup-Windows.exe` (Windows), `Temufy-Setup-macOS-arm64.dmg` (Apple Silicon,
-  `macos-latest`), `Temufy-Setup-macOS-x64.dmg` (Intel, `macos-15-intel`, which GitHub supports
-  until August 2027) and `Temufy-Setup-Linux.AppImage`. Windows and Linux are unsigned; the Macs
-  are ad-hoc signed (free, no Apple account), as Temufy's `desktop/README.md` describes.
+  `Hamstr-Music-Windows.exe` (Windows), `Hamstr-Music-macOS-arm64.dmg` (Apple Silicon,
+  `macos-latest`), `Hamstr-Music-macOS-x64.dmg` (Intel, `macos-15-intel`, which GitHub supports
+  until August 2027) and `Hamstr-Music-Linux.AppImage`. Windows and Linux are unsigned; the Macs
+  are ad-hoc signed (free, no Apple account), as Hamstr's `desktop/README.md` describes.
   `scripts/release/build-desktop.sh` (shared with Codemagic) checks the chip, the packaged app for
   private files (the build itself also refuses them) and for the personal Worker URL, and on
-  macOS the ad-hoc signature; the Linux job also runs Temufy's packaging tests
+  macOS the ad-hoc signature; the Linux job also runs Hamstr's packaging tests
   and starts the AppImage until the wizard answers. Starting the Windows and macOS apps is
   checked by hand.
 - **iOS on Intel Macs.** An unsigned `.ipa` doesn't depend on the chip it's built on, so the iOS
@@ -190,8 +192,8 @@ has the same fixed file names and always contains all of them.
 - **Codemagic fallback for Apple Silicon.** GitHub's hosted macOS arm64 runners (`macos-latest`)
   are sometimes not available at all: in December 2026 jobs there never got one, and GitHub
   cancels such a job after about 15 minutes with *"The job was not acquired by Runner of type
-  hosted even after multiple attempts"*. For `Temufy-Setup-macOS-arm64.dmg` (which must be built
-  on Apple Silicon) and, if the Intel pool ever runs dry too, `Temufy.ipa`, a fallback job then
+  hosted even after multiple attempts"*. For `Hamstr-Music-macOS-arm64.dmg` (which must be built
+  on Apple Silicon) and, if the Intel pool ever runs dry too, `Hamstr.ipa`, a fallback job then
   builds the file on Codemagic's M2 machines instead:
   - **Only for a missing runner.** `scripts/release/runner-check.mjs` reads the GitHub job through
     the Actions API and allows the fallback only when it was cancelled with no runner, no steps
@@ -199,7 +201,7 @@ has the same fixed file names and always contains all of them.
     never replaced, and a cancelled run starts no fallback; the file is then missing and the
     release isn't published.
   - **Same build, checked.** Codemagic runs `codemagic.yaml` from the same ipa-builder branch,
-    with the resolved Temufy commit and this run's build number (`scripts/release/codemagic.mjs`,
+    with the resolved Hamstr commit and this run's build number (`scripts/release/codemagic.mjs`,
     Codemagic API v3), using the same `build-ios.sh` / `build-desktop.sh` as GitHub, and records
     `build-provenance.json` (both commits, the build number, a SHA-256 per file). The GitHub job
     downloads the files and uses them only if all of it matches this run
@@ -214,24 +216,28 @@ has the same fixed file names and always contains all of them.
     settings → API token) and the **`CODEMAGIC_APP_ID`** variable (the ipa-builder app's id in
     Codemagic, from its URL). In Codemagic, the ipa-builder app needs the `github_credentials`
     environment group with `CROSS_REPO_TOKEN` and `PERSONAL_URL` (secure).
-- **No Worker URL:** public builds are for people running their own Temufy backend, so
+- **No Worker URL:** public builds are for people running their own Hamstr backend, so
   `scripts/release/public-build-check.sh` checks that no URL is configured before building and
   searches every built app (`.ipa` and `.apk`) for the personal URL from the repo variable. The
   personal build with that URL is still `build-ipa.yml`.
-- **Android (`Temufy.apk`)** is built on EAS from GitHub Actions with Temufy's `release` profile
+- **Android (`Hamstr.apk`)** is built on EAS from GitHub Actions with Hamstr's `release` profile
   (an internal `.apk` with a new `versionCode` every build), using the `EXPO_TOKEN` secret and a
-  pinned `eas-cli`. It keeps the EAS signing key, so it installs over earlier EAS-built Temufy.
+  pinned `eas-cli`. The required package is `com.myhamstr.app`. On-device updates require the
+  same package and signing certificate plus a higher `versionCode`. Devices running the old
+  `com.sergiodpsteam.temufy` package need a fresh Hamstr install.
   `scripts/release/android-check.sh` checks the pin before the EAS build (so a missing or malformed
   pin doesn't use up a build), then the package, a positive `versionCode`, and that the APK is
   signed with the key in the **`ANDROID_SIGNING_CERT_SHA256`** repo variable (Settings → Secrets and variables →
   Actions → Variables). Release runs fail without it; set it to the SHA-256 fingerprint of the
-  Android keystore shown on expo.dev (project → Credentials → Android), which the check also prints.
+  keystore for `com.myhamstr.app` shown on expo.dev (project → Credentials → Android), which the
+  check also prints. Confirm the project and certificate before spending the first Hamstr build.
   Each Android build uses one build from the Expo plan's quota, so pull request checks only build
-  it when the PR has the **`eas-build`** label. The `release` profile must be on the Temufy ref
+  it when the PR has the **`eas-build`** label. The `release` profile must be on the Hamstr ref
   you build (`main` by default).
-- **Hand-uploaded files:** `Temufy-Auto-Refresh.shortcut` on the current latest release is
-  copied to the new one and checked against GitHub's size and digest. Any error looking it up
-  stops the run, so it's never silently dropped.
+- **Hand-uploaded Shortcut:** After the first Hamstr release, the maintainer can upload the
+  rebuilt, verified export as `Hamstr-Auto-Refresh.shortcut`. Future releases copy that exact
+  filename from the current latest release and check GitHub's size and digest. Lookup or download
+  errors stop the run. The historical `Temufy-Auto-Refresh.shortcut` is excluded from carryover.
 - **Tokens:** `CROSS_REPO_TOKEN` should be a fine-grained token limited to `SergioDPal/Temufy`
   with **Contents: Read-only**. Checkouts don't keep it on disk (`persist-credentials: false`).
   Publishing uses the workflow's own token, with write access only in the publish job.

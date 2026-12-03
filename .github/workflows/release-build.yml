@@ -1,15 +1,15 @@
 name: Release build
 
 # Shared by release.yml (publishes) and release-check.yml (pull request dry run). It only reads:
-# it resolves the requested Temufy ref once to a full commit SHA, builds every platform from
+# it resolves the requested Hamstr ref once to a full commit SHA, builds every platform from
 # that exact commit, and uploads the files as release-* artifacts. It never writes to GitHub.
 #
-# Public builds are for people who run their own Temufy backend, so they never contain the
+# Public builds are for people who run their own Hamstr backend, so they never contain the
 # maintainer's Worker URL: scripts/release/public-build-check.sh checks that no URL is configured
 # before building and searches every built app for the personal URL from the repo variable. The
 # personal build with that URL is build-ipa.yml.
 #
-# Android is built by EAS (Temufy's "release" profile), so it keeps the EAS signing key and gets
+# Android is built by EAS (Hamstr's "release" profile), so it keeps the EAS signing key and gets
 # a new versionCode every build; scripts/release/android-check.sh verifies the package and the
 # signing key against the ANDROID_SIGNING_CERT_SHA256 repo variable.
 #
@@ -25,7 +25,7 @@ name: Release build
 # a person is never replaced (scripts/release/runner-check.mjs); the file is then missing and the
 # release isn't published.
 #
-# The iOS build number (CFBundleVersion) is the caller's run number, set as Temufy's
+# The iOS build number (CFBundleVersion) is the caller's run number, set as Hamstr's
 # expo.ios.buildNumber before prebuild: each new release run is a higher number, and a re-run of
 # the same run keeps it. SideStore needs a higher x.y.z version for an update (publish.mjs checks
 # that); the build number is what tells two builds of one version apart.
@@ -34,11 +34,11 @@ on:
   workflow_call:
     inputs:
       temufy_ref:
-        description: "Temufy branch, tag or commit"
+        description: "Hamstr branch, tag or commit"
         type: string
         required: true
       android:
-        description: "Build Temufy.apk on EAS (uses one EAS build from the plan's quota)"
+        description: "Build Hamstr.apk on EAS (uses one EAS build from the plan's quota)"
         type: boolean
         default: true
       require_signing_pin:
@@ -65,10 +65,10 @@ on:
         required: false
     outputs:
       sha:
-        description: "Full Temufy commit SHA every job built"
+        description: "Full Hamstr commit SHA every job built"
         value: ${{ jobs.resolve.outputs.sha }}
       version:
-        description: "Temufy app version (app.json)"
+        description: "Hamstr app version (app.json)"
         value: ${{ jobs.resolve.outputs.version }}
 
 permissions:
@@ -76,7 +76,7 @@ permissions:
 
 jobs:
   resolve:
-    name: Resolve the Temufy commit
+    name: Resolve the Hamstr commit
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -92,7 +92,7 @@ jobs:
             exit 1
           fi
 
-      - name: Check out Temufy
+      - name: Check out Hamstr
         uses: actions/checkout@v4
         with:
           repository: SergioDPal/Temufy
@@ -109,13 +109,13 @@ jobs:
           version=$(node -p "require('./app.json').expo.version")
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Building Temufy $version from $sha."
+          echo "Building Hamstr $version from $sha."
 
   # An unsigned iOS build doesn't depend on the build machine's chip, so it runs on GitHub's Intel
   # Macs, which have been available when the Apple Silicon pool (macos-latest) wasn't. Xcode 27 is
   # only on Apple Silicon images; macos-26-intel has the Xcode 26 line ("Select latest" below).
   ios:
-    name: iOS (Temufy.ipa)
+    name: iOS (Hamstr.ipa)
     needs: resolve
     # Never in a re-run, even of this job alone (see "Refuse a re-run" in resolve).
     if: github.run_attempt == '1'
@@ -133,7 +133,7 @@ jobs:
           persist-credentials: false
           path: tools
 
-      - name: Check out Temufy at the resolved commit
+      - name: Check out Hamstr at the resolved commit
         uses: actions/checkout@v4
         with:
           repository: SergioDPal/Temufy
@@ -160,21 +160,21 @@ jobs:
           xcodebuild -version
 
       # Shared with the Codemagic fallback (codemagic.yaml): npm ci, the build number, prebuild,
-      # pod install, the unsigned Release build, Temufy.ipa, the app's details and its icon.
-      - name: Build Temufy.ipa
+      # pod install, the unsigned Release build, Hamstr.ipa, the app's details and its icon.
+      - name: Build Hamstr.ipa
         run: tools/scripts/release/build-ios.sh target out
 
       - name: Check the app doesn't contain the personal Worker URL
         env:
           PERSONAL_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL }}
-        run: tools/scripts/release/public-build-check.sh built out/Temufy.ipa
+        run: tools/scripts/release/public-build-check.sh built out/Hamstr.ipa
 
       - uses: actions/upload-artifact@v4
         with:
           name: release-ios
           path: |
-            out/Temufy.ipa
-            out/Temufy-icon.png
+            out/Hamstr.ipa
+            out/Hamstr-icon.png
           retention-days: 1
           if-no-files-found: error
 
@@ -189,7 +189,7 @@ jobs:
       - name: Stamp the files with this run attempt
         run: |
           node tools/scripts/release/stamp.mjs write --artifact release-ios --out stamps \
-            --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" out/Temufy.ipa out/Temufy-icon.png
+            --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" out/Hamstr.ipa out/Hamstr-icon.png
           node tools/scripts/release/stamp.mjs write --artifact meta-ios --out stamps \
             --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" out/meta/ios-info.json
 
@@ -201,7 +201,7 @@ jobs:
           if-no-files-found: error
 
   android:
-    name: Android (Temufy.apk)
+    name: Android (Hamstr.apk)
     needs: resolve
     if: inputs.android && github.run_attempt == '1'
     runs-on: ubuntu-latest
@@ -226,7 +226,7 @@ jobs:
           REQUIRE_PIN: ${{ inputs.require_signing_pin }}
         run: tools/scripts/release/android-check.sh pin
 
-      - name: Check out Temufy at the resolved commit
+      - name: Check out Hamstr at the resolved commit
         uses: actions/checkout@v4
         with:
           repository: SergioDPal/Temufy
@@ -259,7 +259,7 @@ jobs:
         working-directory: target
         run: npm ci
 
-      # Builds in Expo's cloud with Temufy's "release" profile: an internal .apk signed with the
+      # Builds in Expo's cloud with Hamstr's "release" profile: an internal .apk signed with the
       # EAS keystore, with the next versionCode. EAS only sees eas.json and EAS environment
       # variables, never this job's environment. JSON goes to stdout, logs to stderr.
       - name: Build on EAS
@@ -275,7 +275,7 @@ jobs:
           --json
           > "$RUNNER_TEMP/eas-build.json"
 
-      - name: Download Temufy.apk
+      - name: Download Hamstr.apk
         run: |
           build="$RUNNER_TEMP/eas-build.json"
           jq -r '.[0] | "EAS build \(.id): \(.status), app \(.appVersion) (versionCode \(.appBuildVersion))"' "$build"
@@ -286,23 +286,23 @@ jobs:
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/android"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/android/Temufy.apk" "$url"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/android/Hamstr.apk" "$url"
 
       - name: Check the package and signing key
         env:
           EXPECTED_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
           REQUIRE_PIN: ${{ inputs.require_signing_pin }}
-        run: tools/scripts/release/android-check.sh apk "$RUNNER_TEMP/android/Temufy.apk"
+        run: tools/scripts/release/android-check.sh apk "$RUNNER_TEMP/android/Hamstr.apk"
 
       - name: Check the app doesn't contain the personal Worker URL
         env:
           PERSONAL_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL }}
-        run: tools/scripts/release/public-build-check.sh built "$RUNNER_TEMP/android/Temufy.apk"
+        run: tools/scripts/release/public-build-check.sh built "$RUNNER_TEMP/android/Hamstr.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: release-android
-          path: ${{ runner.temp }}/android/Temufy.apk
+          path: ${{ runner.temp }}/android/Hamstr.apk
           retention-days: 1
           if-no-files-found: error
 
@@ -311,7 +311,7 @@ jobs:
           BUILD_NUMBER: ${{ inputs.build_number }}
         run: >-
           node tools/scripts/release/stamp.mjs write --artifact release-android --out "$RUNNER_TEMP/stamps"
-          --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" "$RUNNER_TEMP/android/Temufy.apk"
+          --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" "$RUNNER_TEMP/android/Hamstr.apk"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -320,8 +320,8 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # Temufy Setup, the desktop app that runs the setup wizard, built with Temufy's own
-  # `npm run dist` (desktop/package.json) and unsigned, as Temufy's desktop/README.md describes.
+  # Hamstr Music, the desktop app that runs the setup wizard, built with Hamstr's own
+  # `npm run dist` (desktop/package.json) and unsigned, as Hamstr's desktop/README.md describes.
   # Each file is built on its own OS and chip: the bundled Wrangler installs a workerd binary for
   # the machine that installs it, so a cross-built app would carry the wrong one. Intel macOS uses
   # macos-15-intel, which GitHub supports until August 2027 (macos-26-intel exists too).
@@ -335,19 +335,19 @@ jobs:
       matrix:
         include:
           - runner: windows-latest
-            file: Temufy-Setup-Windows.exe
+            file: Hamstr-Music-Windows.exe
             arch: x64
             resources: dist/win-unpacked/resources
           - runner: macos-latest
-            file: Temufy-Setup-macOS-arm64.dmg
+            file: Hamstr-Music-macOS-arm64.dmg
             arch: arm64
-            resources: "dist/mac-arm64/Temufy Setup.app/Contents/Resources"
+            resources: "dist/mac-arm64/Hamstr Music.app/Contents/Resources"
           - runner: macos-15-intel
-            file: Temufy-Setup-macOS-x64.dmg
+            file: Hamstr-Music-macOS-x64.dmg
             arch: x64
-            resources: "dist/mac/Temufy Setup.app/Contents/Resources"
+            resources: "dist/mac/Hamstr Music.app/Contents/Resources"
           - runner: ubuntu-latest
-            file: Temufy-Setup-Linux.AppImage
+            file: Hamstr-Music-Linux.AppImage
             arch: x64
             resources: dist/linux-unpacked/resources
     runs-on: ${{ matrix.runner }}
@@ -369,7 +369,7 @@ jobs:
           persist-credentials: false
           path: tools
 
-      - name: Check out Temufy at the resolved commit
+      - name: Check out Hamstr at the resolved commit
         uses: actions/checkout@v4
         with:
           repository: SergioDPal/Temufy
@@ -386,22 +386,22 @@ jobs:
         with:
           node-version: 22
 
-      # Shared with the Codemagic arm64 fallback (codemagic.yaml): checks the chip, runs Temufy's
+      # Shared with the Codemagic arm64 fallback (codemagic.yaml): checks the chip, runs Hamstr's
       # `npm run dist`, checks the packaged app for private files and the personal Worker URL
       # (before compression), and on macOS the ad-hoc signature. Any hit fails this job.
-      - name: Build Temufy Setup
+      - name: Build Hamstr Music
         env:
           PERSONAL_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL }}
         run: tools/scripts/release/build-desktop.sh target "$FILE" "$ARCH" "$RESOURCES"
 
-      # Linux only, as in Temufy's own desktop CI: the packaging tests that need the real build,
+      # Linux only, as in Hamstr's own desktop CI: the packaging tests that need the real build,
       # and starting the AppImage under a virtual display until the wizard answers. The other
       # systems are checked by hand (see README).
       - name: Run the packaging tests on the build
         if: runner.os == 'Linux'
         working-directory: target/desktop
         env:
-          TEMUFY_PACKAGED: "1"
+          HAMSTR_PACKAGED: "1"
         run: node --test test/packaging.test.js
 
       - name: Smoke-test the AppImage
@@ -435,7 +435,7 @@ jobs:
   # The Codemagic fallbacks. Each one runs after its GitHub job finished, unless this workflow was
   # cancelled, and only does anything when the caller allows Codemagic and runner-check.mjs confirms
   # GitHub never assigned that job a runner (it exits quietly otherwise). It starts the Codemagic workflow for this ipa-builder commit,
-  # the resolved Temufy commit and this build number, waits, downloads the files, verifies their
+  # the resolved Hamstr commit and this build number, waits, downloads the files, verifies their
   # provenance and uploads them under the GitHub job's artifact names. If this GitHub run is
   # cancelled meanwhile, the Codemagic build is cancelled too.
   ios-codemagic:
@@ -468,7 +468,7 @@ jobs:
         id: check
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/release/runner-check.mjs --job "iOS (Temufy.ipa)"
+        run: node scripts/release/runner-check.mjs --job "iOS (Hamstr.ipa)"
 
       - name: Build on Codemagic
         if: steps.check.outputs.needed == 'true'
@@ -488,10 +488,10 @@ jobs:
           scripts/release/unpack-codemagic.sh "$RUNNER_TEMP/codemagic"
           node scripts/release/provenance.mjs verify --provenance "$RUNNER_TEMP/codemagic/build-provenance.json" \
             --dir "$RUNNER_TEMP/codemagic" --temufy-sha "$TEMUFY_SHA" --builder-sha "$BUILDER_SHA" \
-            --build-number "$BUILD_NUMBER" --expect Temufy.ipa,Temufy-icon.png,ios-info.json
-          scripts/release/public-build-check.sh built "$RUNNER_TEMP/codemagic/Temufy.ipa"
+            --build-number "$BUILD_NUMBER" --expect Hamstr.ipa,Hamstr-icon.png,ios-info.json
+          scripts/release/public-build-check.sh built "$RUNNER_TEMP/codemagic/Hamstr.ipa"
           mkdir -p "$RUNNER_TEMP/release-ios" "$RUNNER_TEMP/meta-ios"
-          mv "$RUNNER_TEMP/codemagic/Temufy.ipa" "$RUNNER_TEMP/codemagic/Temufy-icon.png" "$RUNNER_TEMP/release-ios/"
+          mv "$RUNNER_TEMP/codemagic/Hamstr.ipa" "$RUNNER_TEMP/codemagic/Hamstr-icon.png" "$RUNNER_TEMP/release-ios/"
           mv "$RUNNER_TEMP/codemagic/ios-info.json" "$RUNNER_TEMP/meta-ios/"
 
       - uses: actions/upload-artifact@v4
@@ -514,7 +514,7 @@ jobs:
         if: steps.check.outputs.needed == 'true'
         run: |
           node scripts/release/stamp.mjs write --artifact release-ios --out "$RUNNER_TEMP/stamps" \
-            --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" "$RUNNER_TEMP/release-ios/Temufy.ipa" "$RUNNER_TEMP/release-ios/Temufy-icon.png"
+            --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" "$RUNNER_TEMP/release-ios/Hamstr.ipa" "$RUNNER_TEMP/release-ios/Hamstr-icon.png"
           node scripts/release/stamp.mjs write --artifact meta-ios --out "$RUNNER_TEMP/stamps" \
             --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" "$RUNNER_TEMP/meta-ios/ios-info.json"
 
@@ -533,7 +533,7 @@ jobs:
         run: node scripts/release/codemagic.mjs cancel --id-file "$RUNNER_TEMP/codemagic-build-id"
 
   desktop-arm64-codemagic:
-    name: macOS arm64 Temufy Setup on Codemagic (only if GitHub had no runner)
+    name: macOS arm64 Hamstr Music on Codemagic (only if GitHub had no runner)
     needs: [resolve, desktop]
     # Not gated on the desktop jobs' result: a matrix reports one combined result for all four builds,
     # which can be success even with a never-started arm64 job. runner-check.mjs inspects the arm64
@@ -550,7 +550,7 @@ jobs:
       BUILD_NUMBER: ${{ inputs.build_number }}
       BUILDER_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       BUILDER_BRANCH: ${{ github.head_ref || github.ref_name }}
-      FILE: Temufy-Setup-macOS-arm64.dmg
+      FILE: Hamstr-Music-macOS-arm64.dmg
     steps:
       - uses: actions/checkout@v4
         with:
@@ -564,7 +564,7 @@ jobs:
         id: check
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/release/runner-check.mjs --job "Desktop (Temufy-Setup-macOS-arm64.dmg)"
+        run: node scripts/release/runner-check.mjs --job "Desktop (Hamstr-Music-macOS-arm64.dmg)"
 
       - name: Build on Codemagic
         if: steps.check.outputs.needed == 'true'
@@ -587,8 +587,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: steps.check.outputs.needed == 'true'
         with:
-          name: release-Temufy-Setup-macOS-arm64.dmg
-          path: ${{ runner.temp }}/codemagic/Temufy-Setup-macOS-arm64.dmg
+          name: release-Hamstr-Music-macOS-arm64.dmg
+          path: ${{ runner.temp }}/codemagic/Hamstr-Music-macOS-arm64.dmg
           retention-days: 1
           if-no-files-found: error
 
@@ -601,7 +601,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: steps.check.outputs.needed == 'true'
         with:
-          name: stamp-Temufy-Setup-macOS-arm64.dmg
+          name: stamp-Hamstr-Music-macOS-arm64.dmg
           path: ${{ runner.temp }}/stamps/
           retention-days: 1
           if-no-files-found: error

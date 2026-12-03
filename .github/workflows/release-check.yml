@@ -87,7 +87,7 @@ jobs:
           merge-multiple: true
 
       # Missing when no iOS build arrived (from GitHub or Codemagic): the dry run then reports
-      # Temufy.ipa and source.json as missing instead of stopping here.
+      # Hamstr.ipa and source.json as missing instead of stopping here.
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
@@ -108,14 +108,14 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
         run: node scripts/release/stamp.mjs verify --stamps stamps --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" assets meta
 
-      # source.json links to this release's own Temufy.ipa and icon, so it's built here, where
+      # source.json links to this release's own Hamstr.ipa and icon, so it's built here, where
       # the tag is known, and validated before anything is published.
       - name: Build source.json
-        if: hashFiles('assets/Temufy.ipa') != '' && hashFiles('meta/ios-info.json') != ''
+        if: hashFiles('assets/Hamstr.ipa') != '' && hashFiles('meta/ios-info.json') != ''
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: >-
-          node scripts/release/source.mjs --info meta/ios-info.json --ipa assets/Temufy.ipa
+          node scripts/release/source.mjs --info meta/ios-info.json --ipa assets/Hamstr.ipa
           --tag "v${VERSION}-dry-run" --version "$VERSION" --build "$GITHUB_RUN_NUMBER"
           --out assets/source.json
       - name: Prepare the release without publishing

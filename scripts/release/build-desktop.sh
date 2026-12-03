@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Builds one Temufy Setup download on the machine it's for (each OS on that OS, each Mac on its
+# Builds one Hamstr Music download on the machine it's for (each OS on that OS, each Mac on its
 # own chip: the bundled Wrangler installs a workerd binary for the machine that installs it). Used
 # by the GitHub desktop jobs (release-build.yml) and the Codemagic macOS arm64 fallback
 # (codemagic.yaml), so both build and check it the same way.
 #
-#   build-desktop.sh <Temufy checkout> <file> <arch> <resources dir, relative to desktop/>
+#   build-desktop.sh <Hamstr checkout> <file> <arch> <resources dir, relative to desktop/>
 #
-# Runs Temufy's own `npm run dist` (unsigned on Windows and Linux; on macOS it ad-hoc signs and
+# Runs Hamstr's own `npm run dist` (unsigned on Windows and Linux; on macOS it ad-hoc signs and
 # fails unless the signature verifies), checks the packaged app for private files and, before
 # compression, for the personal Worker URL (PERSONAL_URL), and on macOS checks the ad-hoc
-# signature again independently. Leaves the download in <Temufy checkout>/desktop/dist/<file>.
+# signature again independently. Leaves the download in <Hamstr checkout>/desktop/dist/<file>.
 # Env: PERSONAL_URL (optional, never printed). Electron-builder must not find a signing identity:
 # CSC_IDENTITY_AUTO_DISCOVERY is forced to false.
 set -euo pipefail
 
-target="$(cd "${1:?usage: build-desktop.sh <Temufy checkout> <file> <arch> <resources dir>}" && pwd)"
+target="$(cd "${1:?usage: build-desktop.sh <Hamstr checkout> <file> <arch> <resources dir>}" && pwd)"
 file="${2:?missing <file>}"
 arch="${3:?missing <arch>}"
 resources="${4:?missing <resources dir>}"

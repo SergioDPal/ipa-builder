@@ -134,11 +134,11 @@ Cuando termine (~10-15 min), abre esa ejecución → **Artifacts** → descarga 
 | **Caducidad del artefacto** | Las descargas caducan a los 14 días (límite de GitHub Actions) |
 | **Errores de acceso** | Si `Checkout target project` falla con un error de permisos, el token no tiene acceso a ese repo |
 
-## 📦 Releases públicas de Temufy
+## 📦 Releases públicas de Hamstr
 
-Las releases públicas de Temufy (el `.ipa`, el `.apk`, la fuente de SideStore y las cuatro apps de
+Las releases públicas de Hamstr (el `.ipa`, el `.apk`, la fuente de SideStore y las cuatro apps de
 escritorio) se generan con `release.yml`. Las instrucciones completas están en inglés, en
-[README.md → Temufy public releases](README.md#-temufy-public-releases): la compilación de iOS en
+[README.md → Hamstr public releases](README.md#-hamstr-public-releases): la compilación de iOS en
 Macs Intel, la compilación de respaldo en Codemagic (solo si GitHub no asigna ningún runner de
 Apple Silicon) y su configuración, y por qué una ejecución nunca se vuelve a lanzar: para
 recuperarse se inicia una ejecución nueva, solo si de verdad hace falta otra compilación, porque

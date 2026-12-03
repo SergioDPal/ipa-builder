@@ -17,7 +17,7 @@ async function temp(t) {
 // ---- runner-check.mjs: the fallback only replaces a job GitHub never gave a runner. ----
 
 // What the Actions API returned for the iOS job in runs 46651698248 and 46720516918.
-const NO_RUNNER = Object.freeze({ id: 1, name: "Build / iOS (Temufy.ipa)", status: "completed", conclusion: "cancelled", steps: [], runner_id: null, runner_name: "" });
+const NO_RUNNER = Object.freeze({ id: 1, name: "Build / iOS (Hamstr.ipa)", status: "completed", conclusion: "cancelled", steps: [], runner_id: null, runner_name: "" });
 const NOT_ACQUIRED_ANNOTATIONS = [
   { annotation_level: "failure", message: "The job was not acquired by Runner of type hosted even after multiple attempts" },
   { annotation_level: "notice", message: "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times." },
@@ -52,14 +52,14 @@ test("no fallback while the GitHub job hasn't finished", () => {
 
 test("the GitHub job is found by its name inside the reusable workflow, and must be unique", () => {
   const jobs = [
-    { name: "Build / Desktop (Temufy-Setup-macOS-arm64.dmg)" },
-    { name: "Build / Desktop (Temufy-Setup-macOS-x64.dmg)" },
-    { name: "Build / iOS (Temufy.ipa)" },
+    { name: "Build / Desktop (Hamstr-Music-macOS-arm64.dmg)" },
+    { name: "Build / Desktop (Hamstr-Music-macOS-x64.dmg)" },
+    { name: "Build / iOS (Hamstr.ipa)" },
   ];
-  assert.equal(findJob(jobs, "Desktop (Temufy-Setup-macOS-arm64.dmg)"), jobs[0]);
-  assert.equal(findJob(jobs, "iOS (Temufy.ipa)"), jobs[2]);
-  assert.throws(() => findJob(jobs, "Android (Temufy.apk)"), /found 0/);
-  assert.throws(() => findJob([...jobs, { name: "Other / iOS (Temufy.ipa)" }], "iOS (Temufy.ipa)"), /found 2/);
+  assert.equal(findJob(jobs, "Desktop (Hamstr-Music-macOS-arm64.dmg)"), jobs[0]);
+  assert.equal(findJob(jobs, "iOS (Hamstr.ipa)"), jobs[2]);
+  assert.throws(() => findJob(jobs, "Android (Hamstr.apk)"), /found 0/);
+  assert.throws(() => findJob([...jobs, { name: "Other / iOS (Hamstr.ipa)" }], "iOS (Hamstr.ipa)"), /found 2/);
 });
 
 test("check reads this run attempt's jobs (all pages) and the job's annotations", async () => {
@@ -71,7 +71,7 @@ test("check reads this run attempt's jobs (all pages) and the job's annotations"
     if (path.includes("/jobs?")) return { jobs: [NO_RUNNER] };
     return NOT_ACQUIRED_ANNOTATIONS;
   };
-  const result = await check({ name: "iOS (Temufy.ipa)", token: "t", repository: "SergioDPal/ipa-builder", runId: "9", attempt: "2", api });
+  const result = await check({ name: "iOS (Hamstr.ipa)", token: "t", repository: "SergioDPal/ipa-builder", runId: "9", attempt: "2", api });
   assert.equal(result.needed, true);
   assert.deepEqual(calls, [
     "/repos/SergioDPal/ipa-builder/actions/runs/9/attempts/2/jobs?per_page=100&page=1",
@@ -86,9 +86,9 @@ test("check reads this run attempt's jobs (all pages) and the job's annotations"
 const TEMUFY = "4a99b1658f91017b149faa630883118c02020d18";
 const BUILDER = "afa52f42195924dc5c6bc8120843b1cf8b5ed6c0";
 const IDENTITY = { temufySha: TEMUFY, builderSha: BUILDER, buildNumber: "14" };
-const EXPECT = ["Temufy.ipa", "Temufy-icon.png", "ios-info.json"];
+const EXPECT = ["Hamstr.ipa", "Hamstr-icon.png", "ios-info.json"];
 
-async function codemagicOutput(t, files = { "Temufy.ipa": "ipa", "Temufy-icon.png": "png", "ios-info.json": "{}" }, identity = IDENTITY) {
+async function codemagicOutput(t, files = { "Hamstr.ipa": "ipa", "Hamstr-icon.png": "png", "ios-info.json": "{}" }, identity = IDENTITY) {
   const dir = await temp(t);
   for (const [name, content] of Object.entries(files)) await writeFile(join(dir, name), content);
   const provenance = await makeProvenance({ ...identity, files: Object.keys(files).map((name) => join(dir, name)) });
@@ -98,27 +98,27 @@ async function codemagicOutput(t, files = { "Temufy.ipa": "ipa", "Temufy-icon.pn
 
 test("matching provenance verifies", async (t) => {
   const { dir, provenance } = await codemagicOutput(t);
-  assert.equal(provenance.files["Temufy.ipa"], await sha256(join(dir, "Temufy.ipa")));
+  assert.equal(provenance.files["Hamstr.ipa"], await sha256(join(dir, "Hamstr.ipa")));
   assert.deepEqual(await verifyProvenance(provenance, { dir, ...IDENTITY, expect: EXPECT }), []);
 });
 
-test("a build of another Temufy commit, another ipa-builder commit or another build number is refused", async (t) => {
+test("a build of another Hamstr commit, another ipa-builder commit or another build number is refused", async (t) => {
   const { dir, provenance } = await codemagicOutput(t);
   const other = "0".repeat(40);
-  assert.match((await verifyProvenance(provenance, { dir, ...IDENTITY, temufySha: other, expect: EXPECT })).join(), /built from Temufy/);
+  assert.match((await verifyProvenance(provenance, { dir, ...IDENTITY, temufySha: other, expect: EXPECT })).join(), /built from Hamstr/);
   assert.match((await verifyProvenance(provenance, { dir, ...IDENTITY, builderSha: other, expect: EXPECT })).join(), /built by ipa-builder/);
   assert.match((await verifyProvenance(provenance, { dir, ...IDENTITY, buildNumber: "15", expect: EXPECT })).join(), /built as build 14, not 15/);
 });
 
 test("a changed, missing or extra file is refused", async (t) => {
   const { dir, provenance } = await codemagicOutput(t);
-  await writeFile(join(dir, "Temufy.ipa"), "tampered");
-  assert.deepEqual(await verifyProvenance(provenance, { dir, ...IDENTITY, expect: EXPECT }), ["Temufy.ipa doesn't match its recorded hash"]);
+  await writeFile(join(dir, "Hamstr.ipa"), "tampered");
+  assert.deepEqual(await verifyProvenance(provenance, { dir, ...IDENTITY, expect: EXPECT }), ["Hamstr.ipa doesn't match its recorded hash"]);
 
-  const missing = await codemagicOutput(t, { "Temufy.ipa": "ipa", "ios-info.json": "{}" });
+  const missing = await codemagicOutput(t, { "Hamstr.ipa": "ipa", "ios-info.json": "{}" });
   assert.deepEqual(await verifyProvenance(missing.provenance, { dir: missing.dir, ...IDENTITY, expect: EXPECT }), [
-    "Temufy-icon.png isn't in the provenance",
-    "Temufy-icon.png wasn't downloaded",
+    "Hamstr-icon.png isn't in the provenance",
+    "Hamstr-icon.png wasn't downloaded",
   ]);
 
   const extra = await codemagicOutput(t);
@@ -189,13 +189,13 @@ test("artifacts are downloaded through their own URLs without the API token, siz
   const build = {
     id: BUILD_ID,
     artifacts: [
-      { name: "Temufy.ipa", size_in_bytes: 4, short_lived_download_url: "https://storage.example/x/Temufy.ipa" },
+      { name: "Hamstr.ipa", size_in_bytes: 4, short_lived_download_url: "https://storage.example/x/Hamstr.ipa" },
       { name: "ios-info.json", size_in_bytes: 2, short_lived_download_url: "https://storage.example/x/ios-info.json" },
     ],
   };
-  assert.deepEqual(await downloadArtifacts(build, out, { fetchImpl, log: () => {} }), ["Temufy.ipa", "ios-info.json"]);
-  assert.deepEqual((await readdir(out)).sort(), ["Temufy.ipa", "ios-info.json"]);
-  assert.equal(await readFile(join(out, "Temufy.ipa"), "utf8"), "ipa!");
+  assert.deepEqual(await downloadArtifacts(build, out, { fetchImpl, log: () => {} }), ["Hamstr.ipa", "ios-info.json"]);
+  assert.deepEqual((await readdir(out)).sort(), ["Hamstr.ipa", "ios-info.json"]);
+  assert.equal(await readFile(join(out, "Hamstr.ipa"), "utf8"), "ipa!");
   assert.ok(requests.every(({ init }) => init.headers === undefined && init.signal instanceof AbortSignal), "no headers, so no token, go to the download host, and each download has a time limit");
 });
 
@@ -282,8 +282,8 @@ test("requests time out instead of hanging, and errors never contain the token",
 
 test("downloads are retried a bounded number of times, and errors never contain the signed URL", async (t) => {
   const out = await temp(t);
-  const url = "https://storage.example/x/Temufy.ipa?X-Signature=very-secret";
-  const build = { id: BUILD_ID, artifacts: [{ name: "Temufy.ipa", size_in_bytes: 4, short_lived_download_url: url }] };
+  const url = "https://storage.example/x/Hamstr.ipa?X-Signature=very-secret";
+  const build = { id: BUILD_ID, artifacts: [{ name: "Hamstr.ipa", size_in_bytes: 4, short_lived_download_url: url }] };
   let tries = 0;
   const flaky = async () => (++tries < 3 ? { ok: false, status: 502 } : { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode("ipa!").buffer });
   await downloadArtifacts(build, out, { fetchImpl: flaky, ...quiet });
@@ -293,7 +293,7 @@ test("downloads are retried a bounded number of times, and errors never contain 
   const broken = async () => { tries++; throw new TypeError(`fetch failed for ${url}`); };
   const error = await downloadArtifacts(build, out, { fetchImpl: broken, ...quiet }).catch((e) => e);
   assert.equal(tries, 3, "three attempts, then give up");
-  assert.match(error.message, /downloading Temufy.ipa: network error/);
+  assert.match(error.message, /downloading Hamstr.ipa: network error/);
   assert.ok(!error.message.includes("X-Signature") && !error.message.includes("storage.example"));
 
   tries = 0;
@@ -396,14 +396,14 @@ test("each Codemagic fallback checks a real GitHub job, stays off when cancelled
   const workflow = await readFile(join(root, ".github", "workflows", "release-build.yml"), "utf8");
   const codemagic = await readFile(join(root, "codemagic.yaml"), "utf8");
   const jobs = Object.fromEntries(workflow.split(/\n(?=  [a-z0-9-]+:\n)/).slice(1).map((block) => [block.match(/^  ([a-z0-9-]+):/)[1], block]));
-  const files = [...workflow.matchAll(/^\s+file: (Temufy-Setup-\S+)$/gm)].map((m) => m[1]);
-  const githubJobNames = ["iOS (Temufy.ipa)", ...files.map((file) => `Desktop (${file})`)];
-  assert.match(jobs.ios, /\n    name: iOS \(Temufy\.ipa\)\n/);
+  const files = [...workflow.matchAll(/^\s+file: (Hamstr-Music-\S+)$/gm)].map((m) => m[1]);
+  const githubJobNames = ["iOS (Hamstr.ipa)", ...files.map((file) => `Desktop (${file})`)];
+  assert.match(jobs.ios, /\n    name: iOS \(Hamstr\.ipa\)\n/);
   assert.match(jobs.desktop, /\n    name: Desktop \(\$\{\{ matrix\.file \}\}\)\n/);
 
   const expected = {
-    "ios-codemagic": { needs: "ios", job: "iOS (Temufy.ipa)", workflow: "temufy-ios", artifacts: ["release-ios", "meta-ios", "stamp-ios"] },
-    "desktop-arm64-codemagic": { needs: "desktop", job: "Desktop (Temufy-Setup-macOS-arm64.dmg)", workflow: "temufy-setup-macos-arm64", artifacts: ["release-Temufy-Setup-macOS-arm64.dmg", "stamp-Temufy-Setup-macOS-arm64.dmg"] },
+    "ios-codemagic": { needs: "ios", job: "iOS (Hamstr.ipa)", workflow: "temufy-ios", artifacts: ["release-ios", "meta-ios", "stamp-ios"] },
+    "desktop-arm64-codemagic": { needs: "desktop", job: "Desktop (Hamstr-Music-macOS-arm64.dmg)", workflow: "temufy-setup-macos-arm64", artifacts: ["release-Hamstr-Music-macOS-arm64.dmg", "stamp-Hamstr-Music-macOS-arm64.dmg"] },
   };
   for (const [name, want] of Object.entries(expected)) {
     const block = jobs[name];
@@ -464,19 +464,19 @@ test("Codemagic's artifacts zip is flattened next to the big files, and clashes 
 
   // The layout of the real ipa-builder_3_artifacts.zip from codemagic.yaml's artifacts.
   const dir = await temp(t);
-  await writeFile(join(dir, "Temufy.ipa"), "ipa");
-  await zipUp(dir, "ipa-builder_3_artifacts.zip", { "out/Temufy-icon.png": "png", "out/meta/ios-info.json": "{}", "out/build-provenance.json": "{}" });
+  await writeFile(join(dir, "Hamstr.ipa"), "ipa");
+  await zipUp(dir, "ipa-builder_3_artifacts.zip", { "out/Hamstr-icon.png": "png", "out/meta/ios-info.json": "{}", "out/build-provenance.json": "{}" });
   const ok = run(dir);
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
-  assert.deepEqual((await readdir(dir)).sort(), ["Temufy-icon.png", "Temufy.ipa", "build-provenance.json", "ios-info.json"]);
+  assert.deepEqual((await readdir(dir)).sort(), ["Hamstr-icon.png", "Hamstr.ipa", "build-provenance.json", "ios-info.json"]);
 
   const clash = await temp(t);
-  await writeFile(join(clash, "Temufy.ipa"), "the big one");
-  await zipUp(clash, "x_1_artifacts.zip", { "out/Temufy.ipa": "another one" });
+  await writeFile(join(clash, "Hamstr.ipa"), "the big one");
+  await zipUp(clash, "x_1_artifacts.zip", { "out/Hamstr.ipa": "another one" });
   const refused = run(clash);
   assert.notEqual(refused.status, 0);
-  assert.match(refused.stdout, /Temufy.ipa already exists/);
-  assert.equal(await readFile(join(clash, "Temufy.ipa"), "utf8"), "the big one", "nothing overwritten");
+  assert.match(refused.stdout, /Hamstr.ipa already exists/);
+  assert.equal(await readFile(join(clash, "Hamstr.ipa"), "utf8"), "the big one", "nothing overwritten");
 
   const twice = await temp(t);
   await zipUp(twice, "x_1_artifacts.zip", { "a/info.json": "1", "b/info.json": "2" });
@@ -485,7 +485,7 @@ test("Codemagic's artifacts zip is flattened next to the big files, and clashes 
   assert.match(dupes.stdout, /several files named: info.json/);
 
   const none = await temp(t);
-  await writeFile(join(none, "Temufy-Setup-macOS-arm64.dmg"), "dmg");
+  await writeFile(join(none, "Hamstr-Music-macOS-arm64.dmg"), "dmg");
   assert.equal(run(none).status, 0, "nothing to unpack is fine");
 });
 

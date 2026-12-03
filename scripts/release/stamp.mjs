@@ -3,11 +3,11 @@
 //
 // Re-run policy: release builds are recovered with a fresh run only. The workflows refuse every
 // re-run (whole or partial) before any build starts; this is the last line: a release is
-// assembled only from files built in the current attempt of the run, from the Temufy commit and
+// assembled only from files built in the current attempt of the run, from the Hamstr commit and
 // build number that attempt resolved, so anything from another attempt or run fails closed.
 //
 // Each build job writes a stamp next to its artifact (uploaded as stamp-<artifact name>): the
-// artifact name, the run id and attempt, the Temufy commit, the build number and the SHA-256 of
+// artifact name, the run id and attempt, the Hamstr commit, the build number and the SHA-256 of
 // each file. The assembling job checks every downloaded file against exactly one stamp of this
 // attempt with a matching hash. A file without a stamp, a stamp from another attempt, commit or
 // build number, or a file whose hash doesn't match (an older upload of the same name) all fail.
@@ -31,7 +31,7 @@ function identityProblems({ runId, attempt, temufySha, buildNumber }) {
   const problems = [];
   if (!POSITIVE.test(String(runId ?? ""))) problems.push(`the run id ${runId ?? "(none)"} isn't a positive number`);
   if (!POSITIVE.test(String(attempt ?? ""))) problems.push(`the run attempt ${attempt ?? "(none)"} isn't a positive number`);
-  if (!SHA.test(temufySha ?? "")) problems.push(`the Temufy commit ${temufySha ?? "(none)"} isn't a full SHA`);
+  if (!SHA.test(temufySha ?? "")) problems.push(`the Hamstr commit ${temufySha ?? "(none)"} isn't a full SHA`);
   if (!POSITIVE.test(String(buildNumber ?? ""))) problems.push(`the build number ${buildNumber ?? "(none)"} isn't a positive whole number`);
   return problems;
 }
@@ -79,7 +79,7 @@ export async function verifyStamps(stamps, fileDirs, { runId, attempt, temufySha
     if (String(stamp?.run_attempt) !== String(attempt)) {
       problems.push(`${label} is from attempt ${stamp?.run_attempt}, not ${attempt}: release builds are never re-run; start a new run if a new build is really needed`);
     }
-    if (stamp?.temufy_sha !== temufySha) problems.push(`${label} was built from Temufy ${stamp?.temufy_sha}, not ${temufySha}`);
+    if (stamp?.temufy_sha !== temufySha) problems.push(`${label} was built from Hamstr ${stamp?.temufy_sha}, not ${temufySha}`);
     if (String(stamp?.build_number) !== String(buildNumber)) problems.push(`${label} was built as build ${stamp?.build_number}, not ${buildNumber}`);
     for (const name of Object.keys(stamp?.files ?? {})) {
       if (owner.has(name)) problems.push(`${name} is claimed by both ${owner.get(name)} and ${stamp.artifact}`);
@@ -124,7 +124,7 @@ async function main(argv) {
       process.exitCode = 1;
       return;
     }
-    console.log(`Every downloaded file was built in run ${identity.runId} attempt ${identity.attempt} from Temufy ${identity.temufySha}, build ${identity.buildNumber}.`);
+    console.log(`Every downloaded file was built in run ${identity.runId} attempt ${identity.attempt} from Hamstr ${identity.temufySha}, build ${identity.buildNumber}.`);
     return;
   }
   throw new Error("usage: stamp.mjs write|verify ...");

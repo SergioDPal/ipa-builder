@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks Temufy.apk before it's released: the right app, a positive versionCode, a valid
+# Checks Hamstr.apk before it's released: the right app, a positive versionCode, a valid
 # signature, and the expected signing key. A different key would stop the APK from installing
 # over earlier releases.
 #
@@ -15,8 +15,8 @@
 #   APKSIGNER, AAPT2      tool paths (default: newest Android build-tools under ANDROID_HOME)
 set -euo pipefail
 
-PACKAGE="com.sergiodpsteam.temufy"
-USAGE="usage: android-check.sh pin | apk <Temufy.apk>"
+PACKAGE="com.myhamstr.app"
+USAGE="usage: android-check.sh pin | apk <Hamstr.apk>"
 
 # Prints the normalized pin (64 lowercase hex characters), or nothing when it's optional and
 # unset. Fails on a malformed pin in every mode, and on a missing one when REQUIRE_PIN=true.
