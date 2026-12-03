@@ -63,13 +63,6 @@ on:
       CODEMAGIC_API_TOKEN:
         description: "Codemagic API token (needed when a Codemagic fallback runs)"
         required: false
-    outputs:
-      sha:
-        description: "Full Hamstr commit SHA every job built"
-        value: ${{ jobs.resolve.outputs.sha }}
-      version:
-        description: "Hamstr app version (app.json)"
-        value: ${{ jobs.resolve.outputs.version }}
 
 permissions:
   contents: read
@@ -110,6 +103,18 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Building Hamstr $version from $sha."
+          mkdir -p "$RUNNER_TEMP/hamstr-identity"
+          node -e 'const [sha, version, runId, attempt] = process.argv.slice(1); console.log(JSON.stringify({ sha, version, runId, attempt }))' \
+            "$sha" "$version" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/hamstr-identity/identity.json"
+
+      # Callers cannot rely on workflow outputs after a GitHub runner job is cancelled,
+      # even when Codemagic supplies its file. Keep the resolver's identity independent of stamps.
+      - name: Upload the resolved Hamstr identity
+        uses: actions/upload-artifact@v4
+        with:
+          name: hamstr-identity-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hamstr-identity/identity.json
+          if-no-files-found: error
 
   # An unsigned iOS build doesn't depend on the build machine's chip, so it runs on GitHub's Intel
   # Macs, which have been available when the Apple Silicon pool (macos-latest) wasn't. Xcode 27 is

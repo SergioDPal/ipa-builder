@@ -94,6 +94,15 @@ jobs:
           name: meta-ios
           path: meta
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: hamstr-identity-${{ github.run_attempt }}
+          path: resolved-hamstr
+
+      - name: Read the Hamstr identity from this run's resolver
+        id: identity
+        run: node scripts/release/read-identity.mjs resolved-hamstr/identity.json
+
       # Only files built in this attempt, from this commit and build number (scripts/release/stamp.mjs).
       - uses: actions/download-artifact@v4
         continue-on-error: true
@@ -104,7 +113,7 @@ jobs:
 
       - name: Check every file comes from this run attempt
         env:
-          TEMUFY_SHA: ${{ needs.build.outputs.sha }}
+          TEMUFY_SHA: ${{ steps.identity.outputs.sha }}
           BUILD_NUMBER: ${{ github.run_number }}
         run: node scripts/release/stamp.mjs verify --stamps stamps --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" assets meta
 
@@ -113,7 +122,7 @@ jobs:
       - name: Build source.json
         if: hashFiles('assets/Hamstr.ipa') != '' && hashFiles('meta/ios-info.json') != ''
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ steps.identity.outputs.version }}
         run: >-
           node scripts/release/source.mjs --info meta/ios-info.json --ipa assets/Hamstr.ipa
           --tag "v${VERSION}-dry-run" --version "$VERSION" --build "$GITHUB_RUN_NUMBER"
@@ -121,8 +130,8 @@ jobs:
       - name: Prepare the release without publishing
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
-          TEMUFY_SHA: ${{ needs.build.outputs.sha }}
+          VERSION: ${{ steps.identity.outputs.version }}
+          TEMUFY_SHA: ${{ steps.identity.outputs.sha }}
         run: >-
           node scripts/release/publish.mjs --dry-run
           --dir assets
