@@ -49,7 +49,7 @@ definitions:
         ASKPASS
         chmod 700 "$askpass"
         git init -q target
-        git -C target remote add origin https://github.com/SergioDPal/Temufy.git
+        git -C target remote add origin https://github.com/SergioDPal/hamstr-music.git
         GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$askpass" git -C target -c credential.helper= fetch --depth=1 origin "$TEMUFY_SHA"
         git -C target checkout -q --detach FETCH_HEAD
         test "$(git -C target rev-parse HEAD)" = "$TEMUFY_SHA"

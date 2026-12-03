@@ -238,7 +238,7 @@ has the same fixed file names and always contains all of them.
   rebuilt, verified export as `Hamstr-Auto-Refresh.shortcut`. Future releases copy that exact
   filename from the current latest release and check GitHub's size and digest. Lookup or download
   errors stop the run. The historical `Temufy-Auto-Refresh.shortcut` is excluded from carryover.
-- **Tokens:** `CROSS_REPO_TOKEN` should be a fine-grained token limited to `SergioDPal/Temufy`
+- **Tokens:** `CROSS_REPO_TOKEN` should be a fine-grained token limited to `SergioDPal/hamstr-music`
   with **Contents: Read-only**. Checkouts don't keep it on disk (`persist-credentials: false`).
   Publishing uses the workflow's own token, with write access only in the publish job.
 - Tests: `node --test "scripts/release/*.test.mjs"` (the publish script, the build checks, the

@@ -55,7 +55,7 @@ on:
         default: false
     secrets:
       CROSS_REPO_TOKEN:
-        description: "Read-only token for SergioDPal/Temufy (Contents: read)"
+        description: "Read-only token for SergioDPal/hamstr-music (Contents: read)"
         required: true
       EXPO_TOKEN:
         description: "Expo access token for EAS builds (needed when android is true)"
@@ -95,7 +95,7 @@ jobs:
       - name: Check out Hamstr
         uses: actions/checkout@v4
         with:
-          repository: SergioDPal/Temufy
+          repository: SergioDPal/hamstr-music
           ref: ${{ inputs.temufy_ref }}
           token: ${{ secrets.CROSS_REPO_TOKEN }}
           persist-credentials: false
@@ -136,7 +136,7 @@ jobs:
       - name: Check out Hamstr at the resolved commit
         uses: actions/checkout@v4
         with:
-          repository: SergioDPal/Temufy
+          repository: SergioDPal/hamstr-music
           ref: ${{ needs.resolve.outputs.sha }}
           token: ${{ secrets.CROSS_REPO_TOKEN }}
           persist-credentials: false
@@ -229,7 +229,7 @@ jobs:
       - name: Check out Hamstr at the resolved commit
         uses: actions/checkout@v4
         with:
-          repository: SergioDPal/Temufy
+          repository: SergioDPal/hamstr-music
           ref: ${{ needs.resolve.outputs.sha }}
           token: ${{ secrets.CROSS_REPO_TOKEN }}
           persist-credentials: false
@@ -372,7 +372,7 @@ jobs:
       - name: Check out Hamstr at the resolved commit
         uses: actions/checkout@v4
         with:
-          repository: SergioDPal/Temufy
+          repository: SergioDPal/hamstr-music
           ref: ${{ needs.resolve.outputs.sha }}
           token: ${{ secrets.CROSS_REPO_TOKEN }}
           persist-credentials: false
