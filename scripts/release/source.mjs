@@ -1,7 +1,7 @@
-// Builds source.json, the SideStore/AltStore source for Temufy, for one release.
+// Builds source.json, the SideStore/AltStore source for Hamstr, for one release.
 //
 // SideStore reads AltStore's source format (https://faq.altstore.io/developers/make-a-source).
-// Everything app-specific comes from the built Temufy.ipa (ios-info.sh reads its Info.plist and
+// Everything app-specific comes from the built Hamstr.ipa (ios-info.sh reads its Info.plist and
 // entitlements on the macOS runner), because AltStore checks the listed permissions against the
 // downloaded .ipa. URLs point at this release's tag, not "latest", so a listed version always
 // downloads the file it describes; the source itself is still reached via releases/latest/download.
@@ -10,9 +10,9 @@
 // (InstalledApp.hasUpdate; build numbers only break ties on beta channels), and it refuses a
 // download whose CFBundleShortVersionString or CFBundleVersion differ from `version` and
 // `buildVersion` (VerifyAppOperation). So both must come from the built app and match what the
-// release was built as: Temufy's app.json version and the release run's build number.
+// release was built as: Hamstr's app.json version and the release run's build number.
 //
-// Usage: node scripts/release/source.mjs --info <ios-info.json> --ipa <Temufy.ipa> --tag <tag>
+// Usage: node scripts/release/source.mjs --info <ios-info.json> --ipa <Hamstr.ipa> --tag <tag>
 //          --version <app.json version> --build <build number> --out <source.json>
 // Env: GITHUB_REPOSITORY (owner/repo).
 import { readFile, stat, writeFile } from "node:fs/promises";
@@ -20,10 +20,11 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-export const ICON_ASSET = "Temufy-icon.png";
-export const IPA_ASSET = "Temufy.ipa";
+export const ICON_ASSET = "Hamstr-icon.png";
+export const IPA_ASSET = "Hamstr.ipa";
 
-const DESCRIPTION = "Temufy is a music player for your own music library, stored on your own Cloudflare account. Set it up with Temufy Setup on a computer, then connect this app to your own Worker.";
+const BUNDLE_ID = "com.myhamstr.app";
+const DESCRIPTION = "Hamstr is a music player for your own music library, stored on your own Cloudflare account. Set it up with Hamstr Music on a computer, then connect this app to your own Worker.";
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const nonEmpty = (value) => typeof value === "string" && value.trim().length > 0;
@@ -53,11 +54,12 @@ export function validateInfo(info) {
   return problems;
 }
 
-// The built app must be exactly the version and build this release was made as.
+// The built app must have the public bundle ID and match the intended version and build.
 export function checkIdentity(info, { version, buildNumber }) {
   const problems = [];
   if (!RELEASE_VERSION.test(version ?? "")) problems.push(`the release version ${version ?? "(none)"} isn't x.y.z`);
   if (!BUILD_NUMBER.test(String(buildNumber ?? ""))) problems.push(`the build number ${buildNumber ?? "(none)"} isn't a positive whole number`);
+  if (info.bundleIdentifier !== BUNDLE_ID) problems.push(`the app bundle ID is ${info.bundleIdentifier}, expected ${BUNDLE_ID}`);
   if (info.version !== version) problems.push(`the app is version ${info.version}, not ${version}`);
   if (info.buildVersion !== String(buildNumber)) problems.push(`the app is build ${info.buildVersion}, not ${buildNumber}`);
   return problems;
@@ -80,7 +82,7 @@ export function buildSource({ info, ipaSize, tag, repository, date, version, bui
     ...(info.minOSVersion ? { minOSVersion: String(info.minOSVersion) } : {}),
   };
   return {
-    name: "Temufy",
+    name: "Hamstr",
     subtitle: "Your own music, on your own server",
     description: DESCRIPTION,
     iconURL,

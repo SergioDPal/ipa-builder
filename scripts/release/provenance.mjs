@@ -1,6 +1,6 @@
 // What a Codemagic fallback build says it built, and the check GitHub runs before using it.
 //
-// Codemagic writes build-provenance.json next to its outputs: the Temufy commit, the ipa-builder
+// Codemagic writes build-provenance.json next to its outputs: the Hamstr commit, the ipa-builder
 // commit, the build number and the SHA-256 of every output file. The GitHub fallback job
 // downloads everything and only uses the files when all of it matches what this release run is
 // building. A mismatch fails the job, so the file stays missing and nothing is published.
@@ -41,20 +41,20 @@ export async function makeProvenance({ temufySha, builderSha, buildNumber, files
 
 function checkIdentityShape({ temufySha, builderSha, buildNumber }) {
   const problems = [];
-  if (!SHA.test(temufySha ?? "")) problems.push(`the Temufy commit ${temufySha ?? "(none)"} isn't a full SHA`);
+  if (!SHA.test(temufySha ?? "")) problems.push(`the Hamstr commit ${temufySha ?? "(none)"} isn't a full SHA`);
   if (!SHA.test(builderSha ?? "")) problems.push(`the ipa-builder commit ${builderSha ?? "(none)"} isn't a full SHA`);
   if (!BUILD_NUMBER.test(String(buildNumber ?? ""))) problems.push(`the build number ${buildNumber ?? "(none)"} isn't a positive whole number`);
   return problems;
 }
 
 // Returns the problems; an empty list means the downloaded files are exactly what this run
-// expects: built from the same Temufy and ipa-builder commits, with this build number, every
+// expects: built from the same Hamstr and ipa-builder commits, with this build number, every
 // expected file present with its recorded hash, and nothing else.
 export async function verifyProvenance(provenance, { dir, temufySha, builderSha, buildNumber, expect }) {
   const problems = checkIdentityShape({ temufySha, builderSha, buildNumber });
   if (problems.length) return problems.map((problem) => `this run's ${problem}`);
   if (provenance === null || typeof provenance !== "object") return ["the provenance isn't an object"];
-  if (provenance.temufy_sha !== temufySha) problems.push(`built from Temufy ${provenance.temufy_sha}, not ${temufySha}`);
+  if (provenance.temufy_sha !== temufySha) problems.push(`built from Hamstr ${provenance.temufy_sha}, not ${temufySha}`);
   if (provenance.builder_sha !== builderSha) problems.push(`built by ipa-builder ${provenance.builder_sha}, not ${builderSha}`);
   if (String(provenance.build_number) !== String(buildNumber)) problems.push(`built as build ${provenance.build_number}, not ${buildNumber}`);
   const recorded = provenance.files && typeof provenance.files === "object" ? provenance.files : {};
@@ -87,7 +87,7 @@ async function main(argv) {
   if (command === "write") {
     const provenance = await makeProvenance({ ...identity, files: positionals.map((file) => resolve(file)) });
     await writeFile(values.out, `${JSON.stringify(provenance, null, 2)}\n`);
-    console.log(`Recorded ${Object.keys(provenance.files).join(", ")} for Temufy ${identity.temufySha}, build ${identity.buildNumber}.`);
+    console.log(`Recorded ${Object.keys(provenance.files).join(", ")} for Hamstr ${identity.temufySha}, build ${identity.buildNumber}.`);
     return;
   }
   if (command === "verify") {
@@ -99,7 +99,7 @@ async function main(argv) {
       process.exitCode = 1;
       return;
     }
-    console.log(`Codemagic build verified: ${expect.join(", ")} from Temufy ${identity.temufySha}, ipa-builder ${identity.builderSha}, build ${identity.buildNumber}.`);
+    console.log(`Codemagic build verified: ${expect.join(", ")} from Hamstr ${identity.temufySha}, ipa-builder ${identity.builderSha}, build ${identity.buildNumber}.`);
     return;
   }
   throw new Error("usage: provenance.mjs write|verify ...");

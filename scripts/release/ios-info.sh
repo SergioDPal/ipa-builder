@@ -3,13 +3,13 @@
 # build number, minimum iOS version, the privacy usage descriptions from Info.plist, and the
 # entitlements actually embedded in the app (none when it's unsigned, which is how it's built).
 #
-#   ios-info.sh <Temufy.app> <out.json>
+#   ios-info.sh <Hamstr.app> <out.json>
 #
 # Env: PLUTIL, CODESIGN (tool paths, for tests; default plutil and codesign).
 set -euo pipefail
 
-app="${1:?usage: ios-info.sh <Temufy.app> <out.json>}"
-out="${2:?usage: ios-info.sh <Temufy.app> <out.json>}"
+app="${1:?usage: ios-info.sh <Hamstr.app> <out.json>}"
+out="${2:?usage: ios-info.sh <Hamstr.app> <out.json>}"
 plutil="${PLUTIL:-plutil}"
 codesign="${CODESIGN:-codesign}"
 

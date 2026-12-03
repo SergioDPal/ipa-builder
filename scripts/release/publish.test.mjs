@@ -93,20 +93,20 @@ test("publishes in order: draft, every upload, verification, then latest", async
 test("missing, empty or unexpected files publish nothing and make no GitHub calls", async (t) => {
   for (const files of [
     complete(REQUIRED_ASSETS.slice(1)),
-    { ...complete(), "Temufy.apk": "" },
+    { ...complete(), "Hamstr.apk": "" },
     { ...complete(), "notes.txt": "x" },
   ]) {
     const dir = await folder(t, files);
     const { api, calls } = fakeGitHub();
-    await assert.rejects(publishRelease({ api, dir, tag: "v1.0.1-1", target: "abc", name: "n", body: "b", log: quiet }), /Not publishing v1\.0\.1-1: (missing Temufy.ipa|empty Temufy.apk|unexpected notes.txt)/);
+    await assert.rejects(publishRelease({ api, dir, tag: "v1.0.1-1", target: "abc", name: "n", body: "b", log: quiet }), /Not publishing v1\.0\.1-1: (missing Hamstr.ipa|empty Hamstr.apk|unexpected notes.txt)/);
     assert.deepEqual(calls, []);
   }
 });
 
 test("a release missing any required file never publishes", async (t) => {
-  const dir = await folder(t, { "Temufy.ipa": "ipa" });
+  const dir = await folder(t, { "Hamstr.ipa": "ipa" });
   const { api, calls } = fakeGitHub();
-  await assert.rejects(publishRelease({ api, dir, tag: "v1.0.1-1", target: "abc", name: "n", body: "b", log: quiet }), /missing Temufy\.apk, source\.json, Temufy-icon\.png, Temufy-Setup-Windows\.exe/);
+  await assert.rejects(publishRelease({ api, dir, tag: "v1.0.1-1", target: "abc", name: "n", body: "b", log: quiet }), /missing Hamstr\.apk, source\.json, Hamstr-icon\.png, Hamstr-Music-Windows\.exe/);
   assert.deepEqual(calls, []);
 });
 
@@ -124,8 +124,8 @@ test("a failed upload leaves an unpublished draft and the previous latest untouc
 
 test("an upload that GitHub stores with the wrong size is caught before publishing", async (t) => {
   const dir = await folder(t, complete());
-  const { api, calls } = fakeGitHub({ releases: [{ id: 1, tag_name: "v1.0.1-1", latest: true }], fail: { wrongSize: "Temufy.apk" } });
-  await assert.rejects(publishRelease({ api, dir, tag: "v1.0.2-2", target: "abc", name: "n", body: "b", log: quiet }), /doesn't match the built files \(Temufy\.apk\)/);
+  const { api, calls } = fakeGitHub({ releases: [{ id: 1, tag_name: "v1.0.1-1", latest: true }], fail: { wrongSize: "Hamstr.apk" } });
+  await assert.rejects(publishRelease({ api, dir, tag: "v1.0.2-2", target: "abc", name: "n", body: "b", log: quiet }), /doesn't match the built files \(Hamstr\.apk\)/);
   assert.ok(!names(calls).includes("updateRelease"));
   assert.equal(await latestTag(api), "v1.0.1-1");
 });
@@ -139,7 +139,7 @@ test("a failed publish step keeps the previous latest", async (t) => {
 
 test("a re-run deletes its own unfinished draft and publishes a fresh one", async (t) => {
   const dir = await folder(t, complete());
-  const { api, calls, state } = fakeGitHub({ releases: [{ id: 1, tag_name: "v1.0.1-1", latest: true }, { id: 7, tag_name: "v1.0.2-2", draft: true, assets: [{ name: "Temufy.ipa", size: 1, state: "uploaded" }] }] });
+  const { api, calls, state } = fakeGitHub({ releases: [{ id: 1, tag_name: "v1.0.1-1", latest: true }, { id: 7, tag_name: "v1.0.2-2", draft: true, assets: [{ name: "Hamstr.ipa", size: 1, state: "uploaded" }] }] });
   await publishRelease({ api, dir, tag: "v1.0.2-2", target: "abc", name: "n", body: "b", log: quiet });
   assert.deepEqual(calls.slice(0, 2), [["listReleases"], ["deleteRelease", 7]]);
   assert.equal(state.releases.filter((release) => release.tag_name === "v1.0.2-2").length, 1);
@@ -186,7 +186,7 @@ test("a newer release published while this one uploads stops it before publishin
     releases: [{ id: 1, tag_name: "v1.0.3-3", latest: true }],
     fail: {
       uploadAsset: (name) => {
-        if (name === "Temufy.ipa") fake.state.releases.push({ id: 50, tag_name: "v1.0.9-9", draft: false, latest: false, assets: [] });
+        if (name === "Hamstr.ipa") fake.state.releases.push({ id: 50, tag_name: "v1.0.9-9", draft: false, latest: false, assets: [] });
         return false;
       },
     },
@@ -250,7 +250,7 @@ test("SideStore update rule: a release must have a higher version than every pub
   const dir = await folder(t, complete());
   const { api, calls } = fakeGitHub({ releases: [{ id: 1, tag_name: "v1.2.0-5", latest: true }] });
   for (const tag of ["v1.2.0-6", "v1.1.9-7", "v0.9.0-8"]) {
-    await assert.rejects(publish(api, dir, tag), new RegExp(`Not publishing ${tag.replaceAll(".", "\\.")}: SideStore only offers an update when the version goes up, and v1\\.2\\.0-5 already has version .* or higher\\. Raise "version" in Temufy's app\\.json`));
+    await assert.rejects(publish(api, dir, tag), new RegExp(`Not publishing ${tag.replaceAll(".", "\\.")}: SideStore only offers an update when the version goes up, and v1\\.2\\.0-5 already has version .* or higher\\. Raise "version" in Hamstr's app\\.json`));
   }
   assert.deepEqual(writes(calls), []);
   await publish(api, dir, "v1.2.1-9");
@@ -267,7 +267,7 @@ test("SideStore update rule: still checked after the uploads, and a rollback doe
     fail: {
       uploadAsset: (name) => {
         // Published meanwhile by hand with a lower run number but the same version.
-        if (name === "Temufy.ipa") fake.state.releases.push({ id: 50, tag_name: "v1.1.0-2", draft: false, latest: false, assets: [] });
+        if (name === "Hamstr.ipa") fake.state.releases.push({ id: 50, tag_name: "v1.1.0-2", draft: false, latest: false, assets: [] });
         return false;
       },
     },
@@ -302,7 +302,7 @@ test("release tags must carry x.y.z; hand-made tags without one aren't compared"
 
 test("dry run reports a version that a real run would refuse, without failing", async (t) => {
   const { api } = fakeGitHub({ releases: [{ id: 1, tag_name: "v1.0.0-3", latest: true }] });
-  const dir = await folder(t, { "Temufy.ipa": "ipa" });
+  const dir = await folder(t, { "Hamstr.ipa": "ipa" });
   const lines = [];
   await dryRun({ api, dir, tag: "v1.0.0-dry-run", version: "1.0.0", log: (line) => lines.push(line) });
   assert.ok(lines.some((line) => line.startsWith("A real run would refuse to publish: SideStore only offers an update when the version goes up")));
@@ -351,10 +351,13 @@ test("shortcut: lookup or download errors fail closed instead of skipping it", a
   await assert.rejects(carryOverShortcut({ api: download.api, dir, log: quiet }), /network down/);
 });
 
-test("shortcut: skipped only when GitHub confirms there's no release or no shortcut", async (t) => {
+test("shortcut: skipped when there is no release or only the legacy export", async (t) => {
   const dir = await folder(t, {});
   assert.equal(await carryOverShortcut({ api: fakeGitHub().api, dir, log: quiet }), null);
-  assert.equal(await carryOverShortcut({ api: fakeGitHub({ releases: [{ id: 1, tag_name: "v1", latest: true }] }).api, dir, log: quiet }), null);
+  const legacy = { id: 5, name: "Temufy-Auto-Refresh.shortcut", size: 16 };
+  const { api, calls } = fakeGitHub({ releases: [{ id: 1, tag_name: "v1", latest: true, assets: [legacy] }] });
+  assert.equal(await carryOverShortcut({ api, dir, log: quiet }), null);
+  assert.ok(!calls.some(([method]) => method === "downloadAsset"));
 });
 
 test("the API client treats only 404 as 'no release'; other statuses and network errors throw", async () => {
@@ -377,14 +380,14 @@ test("the API client never puts the token in an error message", async () => {
 test("dry run: reads only, reports what's still missing, and fails on broken builds", async (t) => {
   const { api, calls } = fakeGitHub();
   const lines = [];
-  const dir = await folder(t, { "Temufy.ipa": "ipa" });
+  const dir = await folder(t, { "Hamstr.ipa": "ipa" });
   assert.deepEqual((await dryRun({ api, dir, tag: "v1", log: (line) => lines.push(line) })).missing, REQUIRED_ASSETS.slice(1));
-  assert.ok(lines.some((line) => line.startsWith("Publishing stays off until the release also has: Temufy.apk")));
+  assert.ok(lines.some((line) => line.startsWith("Publishing stays off until the release also has: Hamstr.apk")));
   assert.deepEqual(names(calls), ["latestRelease"]);
-  await assert.rejects(dryRun({ api, dir: await folder(t, { "Temufy.ipa": "" }), tag: "v1", log: quiet }), /empty Temufy\.ipa/);
+  await assert.rejects(dryRun({ api, dir: await folder(t, { "Hamstr.ipa": "" }), tag: "v1", log: quiet }), /empty Hamstr\.ipa/);
 });
 
-test("release text records the full Temufy commit", () => {
+test("release text records the full Hamstr commit", () => {
   assert.match(releaseText({ version: "1.0.0", temufySha: SHA, runNumber: 3 }).body, new RegExp(SHA));
-  assert.equal(releaseText({ version: "1.0.0", temufySha: SHA, runNumber: 3 }).name, "Temufy 1.0.0 (build 3)");
+  assert.equal(releaseText({ version: "1.0.0", temufySha: SHA, runNumber: 3 }).name, "Hamstr 1.0.0 (build 3)");
 });

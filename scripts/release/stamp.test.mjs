@@ -25,10 +25,10 @@ async function assembled(t, { builds = {}, extraFiles = {} } = {}) {
   await mkdir(assets);
   await mkdir(meta);
   const artifacts = {
-    "release-ios": { dir: assets, files: { "Temufy.ipa": "ipa", "Temufy-icon.png": "png" } },
+    "release-ios": { dir: assets, files: { "Hamstr.ipa": "ipa", "Hamstr-icon.png": "png" } },
     "meta-ios": { dir: meta, files: { "ios-info.json": "{}" } },
-    "release-android": { dir: assets, files: { "Temufy.apk": "apk" } },
-    "release-Temufy-Setup-Windows.exe": { dir: assets, files: { "Temufy-Setup-Windows.exe": "exe" } },
+    "release-android": { dir: assets, files: { "Hamstr.apk": "apk" } },
+    "release-Hamstr-Music-Windows.exe": { dir: assets, files: { "Hamstr-Music-Windows.exe": "exe" } },
   };
   const stamps = [];
   for (const [artifact, { dir, files }] of Object.entries(artifacts)) {
@@ -65,21 +65,21 @@ test("re-running only the publish job is refused too", async (t) => {
   assert.equal((await verifyStamps(stamps, dirs, { ...RUN, attempt: "2" })).length, 4);
 });
 
-test("a build of another Temufy commit (main moved) or another build number is refused", async (t) => {
+test("a build of another Hamstr commit (main moved) or another build number is refused", async (t) => {
   const { stamps, dirs } = await assembled(t, { builds: { "release-android": { temufySha: NEWER }, "release-ios": { buildNumber: "16" } } });
   const problems = (await verifyStamps(stamps, dirs, RUN)).join("\n");
-  assert.match(problems, /release-android was built from Temufy 1111/);
+  assert.match(problems, /release-android was built from Hamstr 1111/);
   assert.match(problems, /release-ios was built as build 16, not 17/);
 });
 
 test("an older upload of the same name doesn't pass for the stamped file", async (t) => {
-  const { stamps, dirs } = await assembled(t, { builds: { "release-Temufy-Setup-Windows.exe": { replacedBy: "exe from attempt 1" } } });
-  assert.deepEqual(await verifyStamps(stamps, dirs, RUN), ["Temufy-Setup-Windows.exe isn't the file release-Temufy-Setup-Windows.exe stamped (an older upload?)"]);
+  const { stamps, dirs } = await assembled(t, { builds: { "release-Hamstr-Music-Windows.exe": { replacedBy: "exe from attempt 1" } } });
+  assert.deepEqual(await verifyStamps(stamps, dirs, RUN), ["Hamstr-Music-Windows.exe isn't the file release-Hamstr-Music-Windows.exe stamped (an older upload?)"]);
 });
 
 test("a file with no stamp, a stamp of another run, or a doubled stamp is refused", async (t) => {
   const noStamp = await assembled(t, { builds: { "release-android": { noStamp: true } }, extraFiles: { "source.json": "{}" } });
-  assert.deepEqual(await verifyStamps(noStamp.stamps, noStamp.dirs, RUN), ["source.json has no stamp from this run", "Temufy.apk has no stamp from this run"]);
+  assert.deepEqual(await verifyStamps(noStamp.stamps, noStamp.dirs, RUN), ["Hamstr.apk has no stamp from this run", "source.json has no stamp from this run"]);
 
   const otherRun = await assembled(t, { builds: { "meta-ios": { runId: "1" } } });
   assert.match((await verifyStamps(otherRun.stamps, otherRun.dirs, RUN)).join(), /stamp meta-ios is from run 1/);
@@ -87,7 +87,7 @@ test("a file with no stamp, a stamp of another run, or a doubled stamp is refuse
   const doubled = await assembled(t);
   const problems = await verifyStamps([...doubled.stamps, doubled.stamps[0]], doubled.dirs, RUN);
   assert.match(problems.join("\n"), /stamp release-ios appears twice/);
-  assert.match(problems.join("\n"), /Temufy.ipa is claimed by both/);
+  assert.match(problems.join("\n"), /Hamstr.ipa is claimed by both/);
 });
 
 test("missing files are left to publish.mjs (refuses) and the dry run (reports)", async (t) => {
@@ -97,8 +97,8 @@ test("missing files are left to publish.mjs (refuses) and the dry run (reports)"
 
 test("the same file name in two download folders is refused", async (t) => {
   const { stamps, dirs } = await assembled(t);
-  await writeFile(join(dirs[1], "Temufy.ipa"), "ipa");
-  assert.deepEqual(await verifyStamps(stamps, dirs, RUN), ["Temufy.ipa was downloaded twice"]);
+  await writeFile(join(dirs[1], "Hamstr.ipa"), "ipa");
+  assert.deepEqual(await verifyStamps(stamps, dirs, RUN), ["Hamstr.ipa was downloaded twice"]);
 });
 
 test("stamps can't be written or checked without a complete identity", async (t) => {
@@ -106,5 +106,5 @@ test("stamps can't be written or checked without a complete identity", async (t)
   await writeFile(join(dir, "a"), "a");
   await assert.rejects(makeStamp({ ...RUN, attempt: "", artifact: "release-x", files: [join(dir, "a")] }), /run attempt/);
   await assert.rejects(makeStamp({ ...RUN, artifact: "../x", files: [join(dir, "a")] }), /artifact name/);
-  assert.match((await verifyStamps([], [dir], { ...RUN, temufySha: "abc" })).join(), /this run's the Temufy commit/);
+  assert.match((await verifyStamps([], [dir], { ...RUN, temufySha: "abc" })).join(), /this run's the Hamstr commit/);
 });
