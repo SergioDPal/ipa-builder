@@ -12,10 +12,18 @@
 //      GITHUB_RUN_ATTEMPT, GITHUB_OUTPUT. Writes `needed=true|false` to GITHUB_OUTPUT.
 import { appendFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 export const NOT_ACQUIRED = "was not acquired by Runner";
+const MAX_WAIT_MS = 17 * 60_000;
+const POLL_INTERVAL_MS = 15_000;
+const QUEUE_STATES = new Set(["queued", "waiting", "pending", "requested"]);
+
+function hasRunner(job) {
+  return Boolean(job.runner_id || job.runner_name || job.steps?.length);
+}
 
 // Jobs of a reusable workflow are listed as "<caller job> / <job>"; matrix jobs with their matrix
 // name in parentheses. Exactly one job must match.
@@ -29,10 +37,8 @@ export function decide(job, annotations) {
   if (job.status !== "completed") return { needed: false, reason: `the GitHub job is still ${job.status}` };
   if (job.conclusion === "success") return { needed: false, reason: "the GitHub job built it" };
   if (job.conclusion !== "cancelled") return { needed: false, reason: `the GitHub job ended as ${job.conclusion}, not for lack of a runner` };
-  const ranSteps = (job.steps ?? []).length > 0;
-  const hadRunner = Boolean(job.runner_id) || Boolean(job.runner_name);
   const notAcquired = annotations.some((annotation) => String(annotation.message ?? "").includes(NOT_ACQUIRED));
-  if (ranSteps || hadRunner) return { needed: false, reason: "the GitHub job had a runner and was cancelled while running" };
+  if (hasRunner(job)) return { needed: false, reason: "the GitHub job had a runner and was cancelled while running" };
   if (!notAcquired) return { needed: false, reason: "the GitHub job was cancelled before it started, but not because no runner was available" };
   return { needed: true, reason: "GitHub never assigned a runner to the job" };
 }
@@ -53,8 +59,24 @@ export async function check({ name, token, repository, runId, attempt, api = git
     if (body.jobs.length < 100) break;
   }
   const job = findJob(jobs, name);
-  const annotations = job.conclusion === "cancelled" ? await api(`/repos/${repository}/check-runs/${job.id}/annotations?per_page=100`, token) : [];
+  const annotations = job.conclusion === "cancelled" && !hasRunner(job) ? await api(`/repos/${repository}/check-runs/${job.id}/annotations?per_page=100`, token) : [];
   return { job, ...decide(job, annotations) };
+}
+
+// A dependency can appear finished to the workflow before the Jobs API reports the
+// individual job's cancellation, and the annotation can arrive a poll later.
+export async function waitForDecision(options, { now = Date.now, pause = sleep } = {}) {
+  const deadline = now() + MAX_WAIT_MS;
+  for (;;) {
+    const result = await check(options);
+    const { job } = result;
+    const mayStillUpdate = !hasRunner(job) && (QUEUE_STATES.has(job.status) ||
+      (job.status === "completed" && job.conclusion === "cancelled" && !result.needed));
+    if (!mayStillUpdate) return result;
+    const remaining = deadline - now();
+    if (remaining <= 0) return { ...result, reason: `${result.reason}; waited up to 17 minutes for GitHub to confirm` };
+    await pause(Math.min(remaining, POLL_INTERVAL_MS));
+  }
 }
 
 async function main() {
@@ -63,7 +85,7 @@ async function main() {
   for (const key of ["GITHUB_TOKEN", "GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_OUTPUT"]) {
     if (!env[key]) throw new Error(`${key} isn't set`);
   }
-  const { job, needed, reason } = await check({
+  const { job, needed, reason } = await waitForDecision({
     name: values.job, token: env.GITHUB_TOKEN, repository: env.GITHUB_REPOSITORY, runId: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT,
   });
   console.log(`${job.name}: ${needed ? "Codemagic fallback needed" : "no Codemagic fallback"} (${reason}).`);

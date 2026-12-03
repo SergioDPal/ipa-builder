@@ -207,7 +207,8 @@ has the same fixed file names and always contains all of them.
     downloads the files and uses them only if all of it matches this run
     (`scripts/release/provenance.mjs`); the IPA is also scanned for the personal Worker URL again.
     They're uploaded under the GitHub job's artifact names, so publishing is unchanged.
-  - **What it looks like:** the fallback starts about 15 minutes late (when GitHub gives up), and
+  - **What it looks like:** the fallback polls GitHub for up to 17 minutes if its job state or
+    cancellation annotation has not settled. It starts as soon as the missing-runner signal is confirmed, and
     the run still shows the GitHub job as cancelled, which is expected. If the GitHub run is
     cancelled while Codemagic builds, the Codemagic build is cancelled too.
   - **When:** always available to release runs. Pull request checks only use it with the

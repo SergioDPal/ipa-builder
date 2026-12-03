@@ -6,7 +6,7 @@ import test from "node:test";
 
 import { client, CodemagicError, downloadArtifacts, tryCancel, waitForBuild } from "./codemagic.mjs";
 import { makeProvenance, PROVENANCE_FILE, sha256, verifyProvenance } from "./provenance.mjs";
-import { check, decide, findJob, NOT_ACQUIRED } from "./runner-check.mjs";
+import { check, decide, findJob, NOT_ACQUIRED, waitForDecision } from "./runner-check.mjs";
 
 async function temp(t) {
   const dir = await mkdtemp(join(tmpdir(), "fallback-"));
@@ -79,6 +79,61 @@ test("check reads this run attempt's jobs (all pages) and the job's annotations"
     "/repos/SergioDPal/ipa-builder/check-runs/1/annotations?per_page=100",
   ]);
   assert.ok(NOT_ACQUIRED_ANNOTATIONS[0].message.includes(NOT_ACQUIRED));
+});
+
+const QUEUED = { ...NO_RUNNER, status: "queued", conclusion: null };
+const ARM_NAME = "Desktop (Hamstr-Music-macOS-arm64.dmg)";
+
+function fakeRunnerTimeline(jobAt, annotationsAt = () => []) {
+  let elapsed = 0;
+  let polls = 0;
+  const wait = () => waitForDecision({
+    name: ARM_NAME, token: "fake", repository: "SergioDPal/ipa-builder", runId: "9", attempt: "1",
+    api: async (path) => {
+      if (!path.includes("/jobs?")) return annotationsAt(elapsed);
+      polls++;
+      return { jobs: [{ ...jobAt(elapsed), name: `Build / ${ARM_NAME}` }] };
+    },
+  }, { now: () => elapsed, pause: async (delay) => { elapsed += delay; } });
+  return { wait, elapsed: () => elapsed, polls: () => polls };
+}
+
+test("the Apple Silicon check waits through the early queued result and the delayed annotation", async () => {
+  const cancellation = 15 * 60_000;
+  const annotationVisible = 16.5 * 60_000;
+  const timeline = fakeRunnerTimeline(
+    (time) => time < cancellation ? QUEUED : NO_RUNNER,
+    (time) => time < annotationVisible ? [] : NOT_ACQUIRED_ANNOTATIONS,
+  );
+  assert.equal((await timeline.wait()).needed, true);
+  assert.equal(timeline.elapsed(), annotationVisible);
+});
+
+test("the check waits no more than 17 minutes and does not infer a missing runner", async () => {
+  for (const job of [QUEUED, NO_RUNNER]) {
+    const timeline = fakeRunnerTimeline(() => job);
+    const result = await timeline.wait();
+    assert.equal(timeline.elapsed(), 17 * 60_000);
+    assert.equal(result.needed, false);
+    assert.match(result.reason, /waited up to 17 minutes/);
+  }
+  const boundary = fakeRunnerTimeline(() => NO_RUNNER, (time) => time < 17 * 60_000 ? [] : NOT_ACQUIRED_ANNOTATIONS);
+  assert.equal((await boundary.wait()).needed, true);
+  assert.equal(boundary.elapsed(), 17 * 60_000);
+});
+
+test("the check stops promptly once GitHub has a runner or the build genuinely fails", async () => {
+  for (const job of [
+    { ...QUEUED, status: "in_progress", runner_id: 44 },
+    { ...NO_RUNNER, conclusion: "failure", steps: [{}] },
+    { ...NO_RUNNER, runner_id: 44 },
+    { ...NO_RUNNER, conclusion: "success" },
+  ]) {
+    const timeline = fakeRunnerTimeline((time) => time === 0 ? QUEUED : job, () => NOT_ACQUIRED_ANNOTATIONS);
+    assert.equal((await timeline.wait()).needed, false);
+    assert.equal(timeline.polls(), 2);
+    assert.equal(timeline.elapsed(), 15_000);
+  }
 });
 
 // ---- provenance.mjs: Codemagic's files are used only if they are exactly this run's build. ----

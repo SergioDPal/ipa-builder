@@ -432,9 +432,9 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # The Codemagic fallbacks. Each one runs after its GitHub job finished, unless this workflow was
-  # cancelled, and only does anything when the caller allows Codemagic and runner-check.mjs confirms
-  # GitHub never assigned that job a runner (it exits quietly otherwise). It starts the Codemagic workflow for this ipa-builder commit,
+  # The Codemagic fallbacks run only when the caller allows them and the workflow was not cancelled.
+  # The Jobs API can lag the dependency result, so runner-check.mjs gives it up to 17 minutes to
+  # confirm a missing runner before handing off to Codemagic for this ipa-builder commit,
   # the resolved Hamstr commit and this build number, waits, downloads the files, verifies their
   # provenance and uploads them under the GitHub job's artifact names. If this GitHub run is
   # cancelled meanwhile, the Codemagic build is cancelled too.
