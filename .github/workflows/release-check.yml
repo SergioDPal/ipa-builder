@@ -8,7 +8,8 @@ name: Release check
 #
 # The Android build runs on EAS and uses one build from the Expo plan's quota, so it only runs
 # when the pull request has the "eas-build" label; otherwise the dry run reports the APK as
-# not built.
+# not built. Likewise a macOS arm64 file GitHub finds no runner for is only built on Codemagic
+# (using its build minutes) when the pull request has the "codemagic-build" label.
 
 on:
   pull_request:
@@ -16,6 +17,7 @@ on:
     paths:
       - ".github/workflows/release*.yml"
       - "scripts/release/**"
+      - "codemagic.yaml"
 
 permissions:
   contents: read
@@ -37,6 +39,10 @@ jobs:
   build:
     name: Build
     if: github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     uses: ./.github/workflows/release-build.yml
     with:
       temufy_ref: main
@@ -44,16 +50,30 @@ jobs:
       require_signing_pin: false
       # Only for this check: a pull request's run numbers are never published.
       build_number: ${{ github.run_number }}
+      codemagic: ${{ contains(github.event.pull_request.labels.*.name, 'codemagic-build') }}
     secrets:
       CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
 
   dry-run:
     name: Dry run (nothing is published)
     needs: [tests, build]
+    # Runs when the files arrived from GitHub or a Codemagic fallback; publish.mjs --dry-run reports
+    # what's missing. Not for other people's forks, where the build is skipped.
+    if: ${{ !cancelled() && needs.tests.result == 'success' && needs.build.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # Builds and releases are recovered with a fresh run only, never a re-run of this one (README,
+      # "Re-runs"): artifact names are per run, so a re-run could fail late or mix attempts.
+      - name: Refuse a re-run
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+            echo "::error::This is re-run attempt $GITHUB_RUN_ATTEMPT of run $GITHUB_RUN_ID. Release builds are never re-run, in whole or in part. If a new build is really needed, start a new run instead: it builds everything again and uses build quota (GitHub minutes, one EAS build when Android is on, Codemagic minutes if a fallback runs)."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -66,25 +86,52 @@ jobs:
           path: assets
           merge-multiple: true
 
+      # Missing when no iOS build arrived (from GitHub or Codemagic): the dry run then reports
+      # Hamstr.ipa and source.json as missing instead of stopping here.
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: meta-ios
           path: meta
 
-      # source.json links to this release's own Temufy.ipa and icon, so it's built here, where
+      - uses: actions/download-artifact@v4
+        with:
+          name: hamstr-identity-${{ github.run_attempt }}
+          path: resolved-hamstr
+
+      - name: Read the Hamstr identity from this run's resolver
+        id: identity
+        run: node scripts/release/read-identity.mjs resolved-hamstr/identity.json
+
+      # Only files built in this attempt, from this commit and build number (scripts/release/stamp.mjs).
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: stamp-*
+          path: stamps
+          merge-multiple: true
+
+      - name: Check every file comes from this run attempt
+        env:
+          TEMUFY_SHA: ${{ steps.identity.outputs.sha }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: node scripts/release/stamp.mjs verify --stamps stamps --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" assets meta
+
+      # source.json links to this release's own Hamstr.ipa and icon, so it's built here, where
       # the tag is known, and validated before anything is published.
       - name: Build source.json
+        if: hashFiles('assets/Hamstr.ipa') != '' && hashFiles('meta/ios-info.json') != ''
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ steps.identity.outputs.version }}
         run: >-
-          node scripts/release/source.mjs --info meta/ios-info.json --ipa assets/Temufy.ipa
+          node scripts/release/source.mjs --info meta/ios-info.json --ipa assets/Hamstr.ipa
           --tag "v${VERSION}-dry-run" --version "$VERSION" --build "$GITHUB_RUN_NUMBER"
           --out assets/source.json
       - name: Prepare the release without publishing
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
-          TEMUFY_SHA: ${{ needs.build.outputs.sha }}
+          VERSION: ${{ steps.identity.outputs.version }}
+          TEMUFY_SHA: ${{ steps.identity.outputs.sha }}
         run: >-
           node scripts/release/publish.mjs --dry-run
           --dir assets

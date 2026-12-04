@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes ONE public GitHub Release with fixed asset names, so Temufy's setup wizard can always
+# Publishes ONE public GitHub Release with fixed asset names, so Hamstr's setup wizard can always
 # link to releases/latest/download/<file>. Started by hand only, by the repository owner, from
 # main. The build (release-build.yml) only reads; the publish job is the only one that can write
 # and runs after every build succeeded. scripts/release/publish.mjs creates a draft, uploads and
@@ -9,13 +9,16 @@ name: Release
 # order runs finish in. Going back to an older release is a manual step (see README).
 #
 # publish.mjs requires the full file set (ipa, apk, source.json, icon, the four desktop apps):
-# if any build is missing, nothing is published.
+# if any build is missing, nothing is published. A macOS arm64 file GitHub found no runner for is
+# built on Codemagic instead (see release-build.yml); the run then shows that GitHub job as
+# cancelled, which is expected. So the publish job doesn't wait for every build job to succeed:
+# it runs unless the run was cancelled, and publish.mjs decides from the files that arrived.
 
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Temufy branch, tag or commit to build"
+        description: "Hamstr branch, tag or commit to build"
         required: false
         default: "main"
 
@@ -35,6 +38,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
+      # Builds and releases are recovered with a fresh run only, never a re-run of this one (README,
+      # "Re-runs"): artifact names are per run, so a re-run could fail late or mix attempts.
+      - name: Refuse a re-run
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+            echo "::error::This is re-run attempt $GITHUB_RUN_ATTEMPT of run $GITHUB_RUN_ID. Release builds are never re-run, in whole or in part. If a new build is really needed, start a new run instead: it builds everything again and uses build quota (GitHub minutes, one EAS build when Android is on, Codemagic minutes if a fallback runs)."
+            exit 1
+          fi
+
       - name: Only the owner, only from main
         run: |
           if [ "$GITHUB_REF" != "refs/heads/main" ]; then
@@ -49,25 +61,43 @@ jobs:
   build:
     name: Build
     needs: authorize
+    # actions and checks: read let a Codemagic fallback confirm GitHub never assigned a runner.
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     uses: ./.github/workflows/release-build.yml
     with:
       temufy_ref: ${{ inputs.ref }}
       android: true
       require_signing_pin: true
       build_number: ${{ github.run_number }}
+      codemagic: true
     secrets:
       CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
 
   publish:
     name: Publish the release
-    needs: build
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [authorize, build]
+    if: >-
+      ${{ !cancelled() && needs.authorize.result == 'success'
+      && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: write
     steps:
+      # Builds and releases are recovered with a fresh run only, never a re-run of this one (README,
+      # "Re-runs"): artifact names are per run, so a re-run could fail late or mix attempts.
+      - name: Refuse a re-run
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+            echo "::error::This is re-run attempt $GITHUB_RUN_ATTEMPT of run $GITHUB_RUN_ID. Release builds are never re-run, in whole or in part. If a new build is really needed, start a new run instead: it builds everything again and uses build quota (GitHub minutes, one EAS build when Android is on, Codemagic minutes if a fallback runs)."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -87,21 +117,44 @@ jobs:
           name: meta-ios
           path: meta
 
-      # source.json links to this release's own Temufy.ipa and icon, so it's built here, where
+      - uses: actions/download-artifact@v4
+        with:
+          name: hamstr-identity-${{ github.run_attempt }}
+          path: resolved-hamstr
+
+      - name: Read the Hamstr identity from this run's resolver
+        id: identity
+        run: node scripts/release/read-identity.mjs resolved-hamstr/identity.json
+
+      # Only files built in this attempt, from this commit and build number (scripts/release/stamp.mjs).
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: stamp-*
+          path: stamps
+          merge-multiple: true
+
+      - name: Check every file comes from this run attempt
+        env:
+          TEMUFY_SHA: ${{ steps.identity.outputs.sha }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: node scripts/release/stamp.mjs verify --stamps stamps --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" assets meta
+
+      # source.json links to this release's own Hamstr.ipa and icon, so it's built here, where
       # the tag is known, and validated before anything is published.
       - name: Build source.json
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ steps.identity.outputs.version }}
         run: >-
-          node scripts/release/source.mjs --info meta/ios-info.json --ipa assets/Temufy.ipa
+          node scripts/release/source.mjs --info meta/ios-info.json --ipa assets/Hamstr.ipa
           --tag "v${VERSION}-${GITHUB_RUN_NUMBER}" --version "$VERSION" --build "$GITHUB_RUN_NUMBER"
           --out assets/source.json
 
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
-          TEMUFY_SHA: ${{ needs.build.outputs.sha }}
+          VERSION: ${{ steps.identity.outputs.version }}
+          TEMUFY_SHA: ${{ steps.identity.outputs.sha }}
         run: >-
           node scripts/release/publish.mjs
           --dir assets

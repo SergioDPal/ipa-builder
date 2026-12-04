@@ -26,7 +26,7 @@ jobs:
       - name: Checkout target project
         uses: actions/checkout@v4
         with:
-          repository: SergioDPal/Temufy
+          repository: SergioDPal/hamstr-music
           ref: ${{ inputs.ref }}
           token: ${{ secrets.CROSS_REPO_TOKEN }}
           path: target
