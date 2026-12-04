@@ -46,7 +46,10 @@ export const REQUIRED_ASSETS = Object.freeze([
   "Hamstr-Music-macOS-x64.dmg",
   "Hamstr-Music-Linux.AppImage",
 ]);
-export const OPTIONAL_ASSETS = Object.freeze([SHORTCUT]);
+export const OPTIONAL_ASSETS = Object.freeze([
+  SHORTCUT,
+  ...["en", "es", "ca"].map((locale) => `Hamstr-Auto-Refresh-${locale}.shortcut`),
+]);
 
 // The run number at the end of a release tag (v<version>-<run number>): the release's identity.
 const RUN_TAG = /^v.+-(\d+)$/;
@@ -164,19 +167,23 @@ export async function carryOverShortcut({ api, dir, log = console.log }) {
     log("No published release yet: no shortcut to carry over.");
     return null;
   }
-  const asset = (latest.assets ?? []).find((candidate) => candidate.name === SHORTCUT);
-  if (!asset) {
-    log(`${latest.tag_name} has no ${SHORTCUT}: nothing to carry over.`);
+  const assets = (latest.assets ?? []).filter(({ name }) => OPTIONAL_ASSETS.includes(name));
+  if (!assets.length) {
+    log(`${latest.tag_name} has no supported shortcuts: nothing to carry over.`);
     return null;
   }
-  const data = await api.downloadAsset(asset.id);
-  if (data.length !== asset.size) throw new Error(`${SHORTCUT} from ${latest.tag_name} downloaded as ${data.length} bytes, GitHub lists ${asset.size}.`);
-  if (typeof asset.digest === "string" && asset.digest.startsWith("sha256:") && sha256(data) !== asset.digest) {
-    throw new Error(`${SHORTCUT} from ${latest.tag_name} doesn't match GitHub's digest.`);
+  let size = 0;
+  for (const asset of assets) {
+    const data = await api.downloadAsset(asset.id);
+    if (data.length !== asset.size) throw new Error(`${asset.name} from ${latest.tag_name} downloaded as ${data.length} bytes, GitHub lists ${asset.size}.`);
+    if (typeof asset.digest === "string" && asset.digest.startsWith("sha256:") && sha256(data) !== asset.digest) {
+      throw new Error(`${asset.name} from ${latest.tag_name} doesn't match GitHub's digest.`);
+    }
+    await writeFile(join(dir, asset.name), data);
+    size += data.length;
+    log(`Carried over ${asset.name} (${data.length} bytes) from ${latest.tag_name}.`);
   }
-  await writeFile(join(dir, SHORTCUT), data);
-  log(`Carried over ${SHORTCUT} (${data.length} bytes) from ${latest.tag_name}.`);
-  return { from: latest.tag_name, size: data.length };
+  return { from: latest.tag_name, size };
 }
 
 function describe({ missing, empty, unexpected }) {
