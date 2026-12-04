@@ -391,3 +391,17 @@ test("release text records the full Hamstr commit", () => {
   assert.match(releaseText({ version: "1.0.0", temufySha: SHA, runNumber: 3 }).body, new RegExp(SHA));
   assert.equal(releaseText({ version: "1.0.0", temufySha: SHA, runNumber: 3 }).name, "Hamstr 1.0.0 (build 3)");
 });
+
+
+test("carries all three signed localized shortcuts without picking up unrelated assets", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "localized-shortcuts-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const data = Buffer.from("signed shortcut");
+  const names = ["en", "es", "ca"].map((locale) => `Hamstr-Auto-Refresh-${locale}.shortcut`);
+  const latest = { tag_name: "v1.0.0-3", assets: [...names, "not-a-shortcut.txt"].map((name, id) => ({ id, name, size: data.length })) };
+  const calls = [];
+  const api = { latestRelease: async () => latest, downloadAsset: async (id) => { calls.push(id); return data; } };
+  assert.deepEqual(await carryOverShortcut({ api, dir, log: quiet }), { from: latest.tag_name, size: data.length * 3 });
+  assert.deepEqual(calls, [0, 1, 2]);
+  for (const name of names) assert.deepEqual(await readFile(join(dir, name)), data);
+});
