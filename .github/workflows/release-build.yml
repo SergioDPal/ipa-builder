@@ -307,7 +307,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release-android
-          path: ${{ runner.temp }}/android/Hamstr.apk
+          path: |
+            ${{ runner.temp }}/android/Hamstr.apk
+            ${{ runner.temp }}/android/Hamstr.apk.json
           retention-days: 1
           if-no-files-found: error
 
@@ -316,7 +318,8 @@ jobs:
           BUILD_NUMBER: ${{ inputs.build_number }}
         run: >-
           node tools/scripts/release/stamp.mjs write --artifact release-android --out "$RUNNER_TEMP/stamps"
-          --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER" "$RUNNER_TEMP/android/Hamstr.apk"
+          --temufy-sha "$TEMUFY_SHA" --build-number "$BUILD_NUMBER"
+          "$RUNNER_TEMP/android/Hamstr.apk" "$RUNNER_TEMP/android/Hamstr.apk.json"
 
       - uses: actions/upload-artifact@v4
         with:

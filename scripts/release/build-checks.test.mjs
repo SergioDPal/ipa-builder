@@ -1,5 +1,6 @@
 // Tests for the shell checks the release build runs on public apps.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -133,7 +134,9 @@ async function androidTools(t, { badging, certs, verifyFails = false, toStderr =
   await writeFile(apksigner, `#!/usr/bin/env bash\necho "WARNING: java.lang.System::loadLibrary has been called" >&2\n${verifyFails ? 'echo "DOES NOT VERIFY" >&2; exit 1' : `cat <<'OUT'${toStderr ? " >&2" : ""}\n${certs}\nOUT`}\n`);
   await chmod(aapt2, 0o755);
   await chmod(apksigner, 0o755);
-  return { AAPT2: aapt2, APKSIGNER: apksigner };
+  const apk = join(dir, "Hamstr.apk");
+  await writeFile(apk, "signed APK fixture");
+  return { apk, env: { AAPT2: aapt2, APKSIGNER: apksigner } };
 }
 
 const BADGING = "package: name='com.myhamstr.app' versionCode='7' versionName='1.0.0' platformBuildVersionName='15'";
@@ -144,26 +147,41 @@ const colons = DIGEST.toUpperCase().match(/../g).join(":");
 test("android: the expected key passes, whatever the fingerprint's format", async (t) => {
   const tools = await androidTools(t, { badging: BADGING, certs: CERTS });
   for (const expected of [DIGEST, colons]) {
-    const result = run("android-check.sh", ["apk", "Hamstr.apk"], { ...tools, EXPECTED_CERT_SHA256: expected, REQUIRE_PIN: "true" });
+    const result = run("android-check.sh", ["apk", tools.apk], { ...tools.env, EXPECTED_CERT_SHA256: expected, REQUIRE_PIN: "true" });
     assert.equal(result.code, 0, result.out);
     assert.match(result.out, /com\.myhamstr\.app 1\.0\.0 \(versionCode 7\)/);
     assert.match(result.out, /Signed with the expected key/);
   }
 });
 
+test("android: writes schema 1 metadata for the checked APK", async (t) => {
+  const { apk, env } = await androidTools(t, { badging: BADGING, certs: CERTS });
+  const result = run("android-check.sh", ["apk", apk], { ...env, EXPECTED_CERT_SHA256: DIGEST, REQUIRE_PIN: "true" });
+  assert.equal(result.code, 0, result.out);
+  const bytes = await readFile(apk);
+  assert.deepEqual(JSON.parse(await readFile(apk + ".json", "utf8")), {
+    schema: 1,
+    package: "com.myhamstr.app",
+    versionCode: 7,
+    versionName: "1.0.0",
+    apk: { name: "Hamstr.apk", size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") },
+  });
+});
+
 test("android: a different key fails", async (t) => {
   const tools = await androidTools(t, { badging: BADGING, certs: CERTS });
-  const result = run("android-check.sh", ["apk", "Hamstr.apk"], { ...tools, EXPECTED_CERT_SHA256: "ef".repeat(32) });
+  const result = run("android-check.sh", ["apk", tools.apk], { ...tools.env, EXPECTED_CERT_SHA256: "ef".repeat(32) });
   assert.equal(result.code, 1);
   assert.match(result.out, /signed with a different key/);
+  await assert.rejects(readFile(tools.apk + ".json"), { code: "ENOENT" });
 });
 
 test("android: no pinned key fails release runs and only warns elsewhere", async (t) => {
   const tools = await androidTools(t, { badging: BADGING, certs: CERTS });
-  const strict = run("android-check.sh", ["apk", "Hamstr.apk"], { ...tools, REQUIRE_PIN: "true" });
+  const strict = run("android-check.sh", ["apk", tools.apk], { ...tools.env, REQUIRE_PIN: "true" });
   assert.equal(strict.code, 1);
   assert.match(strict.out, /::error::ANDROID_SIGNING_CERT_SHA256 isn't set/);
-  const relaxed = run("android-check.sh", ["apk", "Hamstr.apk"], tools);
+  const relaxed = run("android-check.sh", ["apk", tools.apk], tools.env);
   assert.equal(relaxed.code, 0);
   assert.match(relaxed.out, /::warning::ANDROID_SIGNING_CERT_SHA256 isn't set/);
 });
@@ -171,22 +189,22 @@ test("android: no pinned key fails release runs and only warns elsewhere", async
 test("android: wrong package, an invalid signature or several signers fail", async (t) => {
   for (const packageName of ["com.sergiodpsteam.temufy", "com.example.other"]) {
     const other = await androidTools(t, { badging: BADGING.replace("com.myhamstr.app", packageName), certs: CERTS });
-    const rejected = run("android-check.sh", ["apk", "Hamstr.apk"], { ...other, EXPECTED_CERT_SHA256: DIGEST });
+    const rejected = run("android-check.sh", ["apk", other.apk], { ...other.env, EXPECTED_CERT_SHA256: DIGEST });
     assert.equal(rejected.code, 1);
     assert.ok(rejected.out.includes(`is ${packageName}, expected com.myhamstr.app`));
   }
   const invalid = await androidTools(t, { badging: BADGING, verifyFails: true });
-  const rejected = run("android-check.sh", ["apk", "Hamstr.apk"], { ...invalid, EXPECTED_CERT_SHA256: DIGEST });
+  const rejected = run("android-check.sh", ["apk", invalid.apk], { ...invalid.env, EXPECTED_CERT_SHA256: DIGEST });
   assert.equal(rejected.code, 1);
   assert.match(rejected.out, /apksigner rejected the signature of Hamstr\.apk:\n {2}DOES NOT VERIFY/);
   const two = await androidTools(t, { badging: BADGING, certs: `${CERTS}\nSigner #2 certificate SHA-256 digest: ${"ef".repeat(32)}` });
-  const twoResult = run("android-check.sh", ["apk", "Hamstr.apk"], { ...two, EXPECTED_CERT_SHA256: DIGEST });
+  const twoResult = run("android-check.sh", ["apk", two.apk], { ...two.env, EXPECTED_CERT_SHA256: DIGEST });
   assert.match(twoResult.out, /Expected exactly one signing key in Hamstr\.apk, found 2/);
 });
 
 test("android: reads apksigner's output from stderr, with colons, and shows it", async (t) => {
   const tools = await androidTools(t, { badging: BADGING, certs: CERTS.replace(DIGEST, colons), toStderr: true });
-  const result = run("android-check.sh", ["apk", "Hamstr.apk"], { ...tools, EXPECTED_CERT_SHA256: DIGEST, REQUIRE_PIN: "true" });
+  const result = run("android-check.sh", ["apk", tools.apk], { ...tools.env, EXPECTED_CERT_SHA256: DIGEST, REQUIRE_PIN: "true" });
   assert.equal(result.code, 0, result.out);
   assert.match(result.out, /apksigner certificate lines:\n {2}Signer #1 certificate DN: CN=Android/);
   assert.ok(!result.out.includes("loadLibrary"), "Java warnings are filtered out");
@@ -195,13 +213,13 @@ test("android: reads apksigner's output from stderr, with colons, and shows it",
 test("android: the same key listed once per signature scheme counts once; a source stamp is ignored", async (t) => {
   const perScheme = `${CERTS}\nSigner (minSdkVersion=28) certificate SHA-256 digest: ${DIGEST}\nSource Stamp Signer certificate SHA-256 digest: ${"ef".repeat(32)}`;
   const tools = await androidTools(t, { badging: BADGING, certs: perScheme });
-  const result = run("android-check.sh", ["apk", "Hamstr.apk"], { ...tools, EXPECTED_CERT_SHA256: DIGEST, REQUIRE_PIN: "true" });
+  const result = run("android-check.sh", ["apk", tools.apk], { ...tools.env, EXPECTED_CERT_SHA256: DIGEST, REQUIRE_PIN: "true" });
   assert.equal(result.code, 0, result.out);
 });
 
 test("android: output with no recognisable key fails and shows what apksigner printed", async (t) => {
   const tools = await androidTools(t, { badging: BADGING, certs: "Verifies\nSomething unexpected" });
-  const result = run("android-check.sh", ["apk", "Hamstr.apk"], { ...tools, EXPECTED_CERT_SHA256: DIGEST });
+  const result = run("android-check.sh", ["apk", tools.apk], { ...tools.env, EXPECTED_CERT_SHA256: DIGEST });
   assert.equal(result.code, 1);
   assert.match(result.out, /found 0\. apksigner said:\n {2}Verifies\n {2}Something unexpected/);
 });
@@ -250,9 +268,10 @@ test("android: a missing, non-numeric or zero versionCode fails", async (t) => {
     BADGING.replace("versionCode='7'", "versionCode=''"),
   ]) {
     const tools = await androidTools(t, { badging, certs: CERTS });
-    const result = run("android-check.sh", ["apk", "Hamstr.apk"], { ...tools, EXPECTED_CERT_SHA256: DIGEST, REQUIRE_PIN: "true" });
+    const result = run("android-check.sh", ["apk", tools.apk], { ...tools.env, EXPECTED_CERT_SHA256: DIGEST, REQUIRE_PIN: "true" });
     assert.equal(result.code, 1, badging);
     assert.match(result.out, /has no valid versionCode .* must be a positive integer/);
+    await assert.rejects(readFile(tools.apk + ".json"), { code: "ENOENT" });
   }
 });
 

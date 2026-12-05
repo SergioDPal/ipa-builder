@@ -1,7 +1,8 @@
 // Publishes one Hamstr release with fixed asset names (see README, "Hamstr public releases").
 //
 // Order, so a failure never silently changes what releases/latest/download/<file> serves:
-//   1. Check the built files: every required name present and non-empty, nothing unexpected.
+//   1. Check the built files: every required name present and non-empty, nothing unexpected,
+//      and Android metadata matching the APK.
 //   2. Carry the hand-uploaded shortcut over from the current latest release. This fails closed:
 //      only GitHub confirming there's no release (404) or no shortcut skips it; any other lookup
 //      or download error stops the run, and the copy is checked against GitHub's size and digest.
@@ -29,16 +30,20 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+const ANDROID_APK = "Hamstr.apk";
+const ANDROID_METADATA = "Hamstr.apk.json";
+
 export const SHORTCUT = "Hamstr-Auto-Refresh.shortcut";
 
 // Every public release must contain all of these: the setup wizard links to each one under
 // releases/latest/download/ (source.json links to the .ipa and icon of its own release). A run
-// missing any of them never publishes; the dry run reports what's missing (Hamstr.apk, unless the
+// missing any of them never publishes; the dry run reports what's missing (both Android files unless the
 // pull request has the eas-build label). release-build.yml builds the four desktop apps under
 // these exact names (checked by build-checks.test.mjs).
 export const REQUIRED_ASSETS = Object.freeze([
   "Hamstr.ipa",
-  "Hamstr.apk",
+  ANDROID_APK,
+  ANDROID_METADATA,
   "source.json",
   "Hamstr-icon.png",
   "Hamstr-Music-Windows.exe",
@@ -161,6 +166,39 @@ function sha256(data) {
   return `sha256:${createHash("sha256").update(data).digest("hex")}`;
 }
 
+// Check the stamped pair and retain the exact bytes that were verified for upload.
+async function verifiedAndroidAssets(assets) {
+  const files = new Map();
+  const apk = assets.get(ANDROID_APK);
+  const sidecar = assets.get(ANDROID_METADATA);
+  if (!apk && !sidecar) return files;
+  if (!apk || !sidecar) throw new Error(ANDROID_APK + " and " + ANDROID_METADATA + " must be supplied together.");
+
+  const [apkBytes, sidecarBytes] = await Promise.all([readFile(apk.path), readFile(sidecar.path)]);
+  let metadata;
+  try {
+    metadata = JSON.parse(sidecarBytes.toString("utf8"));
+  } catch {
+    throw new Error(ANDROID_METADATA + " is not valid JSON.");
+  }
+  if (metadata?.schema !== 1 || metadata.package !== "com.myhamstr.app" ||
+      !Number.isSafeInteger(metadata.versionCode) || metadata.versionCode <= 0 ||
+      typeof metadata.versionName !== "string" || !/^\d+\.\d+\.\d+$/.test(metadata.versionName)) {
+    throw new Error(ANDROID_METADATA + " has invalid APK version metadata.");
+  }
+  const digest = sha256(apkBytes);
+  if (metadata.apk?.name !== ANDROID_APK || apkBytes.length === 0 ||
+      metadata.apk.size !== apkBytes.length || metadata.apk.sha256 !== digest.slice("sha256:".length)) {
+    throw new Error(ANDROID_METADATA + " doesn't match " + ANDROID_APK + " (name, size or SHA-256).");
+  }
+
+  apk.digest = digest;
+  sidecar.digest = sha256(sidecarBytes);
+  files.set(ANDROID_APK, apkBytes);
+  files.set(ANDROID_METADATA, sidecarBytes);
+  return files;
+}
+
 export async function carryOverShortcut({ api, dir, log = console.log }) {
   const latest = await api.latestRelease();
   if (!latest) {
@@ -196,7 +234,10 @@ function describe({ missing, empty, unexpected }) {
 
 function assetMismatches(local, remoteAssets) {
   const remote = new Map(remoteAssets.map((asset) => [asset.name, asset]));
-  const wrong = [...local].filter(([name, { size }]) => remote.get(name)?.size !== size || remote.get(name)?.state !== "uploaded").map(([name]) => name);
+  const wrong = [...local].filter(([name, { size, digest }]) => {
+    const asset = remote.get(name);
+    return asset?.size !== size || asset.state !== "uploaded" || (digest !== undefined && asset.digest !== digest);
+  }).map(([name]) => name);
   const extra = [...remote.keys()].filter((name) => !local.has(name));
   return [...wrong, ...extra];
 }
@@ -215,6 +256,8 @@ export async function publishRelease({ api, dir, tag, target, name, body, requir
   if (problems.missing.length + problems.empty.length + problems.unexpected.length > 0) {
     throw new Error(`Not publishing ${tag}: ${describe(problems)}.`);
   }
+
+  const androidFiles = await verifiedAndroidAssets(assets);
 
   const releases = await api.listReleases();
   const existing = releases.find((release) => release.tag_name === tag);
@@ -240,7 +283,7 @@ export async function publishRelease({ api, dir, tag, target, name, body, requir
   const draft = await api.createRelease({ tag_name: tag, target_commitish: target, name, body, draft: true, make_latest: "false" });
   log(`Created draft ${tag}. Until it's published, the current latest release is untouched.`);
   for (const [assetName, { path, size }] of assets) {
-    await api.uploadAsset(draft.id, assetName, await readFile(path));
+    await api.uploadAsset(draft.id, assetName, androidFiles.get(assetName) ?? await readFile(path));
     log(`Uploaded ${assetName} (${size} bytes).`);
   }
   const mismatches = assetMismatches(assets, await api.listAssets(draft.id));
@@ -299,6 +342,7 @@ export async function dryRun({ api, dir, tag, version, required = REQUIRED_ASSET
   const assets = await localAssets(dir);
   const { missing, empty, unexpected } = checkAssets(assets, { required, optional });
   if (empty.length > 0 || unexpected.length > 0) throw new Error(`The build produced ${describe({ missing: [], empty, unexpected })}.`);
+  await verifiedAndroidAssets(assets);
   log(`Dry run for ${tag}: built ${[...assets.keys()].join(", ")}.`);
   if (missing.length > 0) log(`Publishing stays off until the release also has: ${missing.join(", ")}.`);
   else log("Every required file is there: a real run would publish.");

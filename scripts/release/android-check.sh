@@ -6,7 +6,7 @@
 #   android-check.sh pin           Before the EAS build: validate the pinned fingerprint, so a
 #                                  missing (strict) or malformed pin fails without using an EAS
 #                                  build from the quota.
-#   android-check.sh apk <file>    After the build: check the APK against the pin.
+#   android-check.sh apk <file>    After the build: check the APK against the pin and write its metadata.
 #
 # Env:
 #   EXPECTED_CERT_SHA256  the signing certificate's SHA-256 (repo variable
@@ -63,8 +63,8 @@ aapt2="${AAPT2:-$(build_tools)/aapt2}"
 
 badging="$("$aapt2" dump badging "$apk")"
 package="$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
-version_code="$(printf '%s\n' "$badging" | sed -n "s/^package: .*versionCode='\([^']*\)'.*/\1/p")"
-version_name="$(printf '%s\n' "$badging" | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")"
+version_code="$(printf '%s\n' "$badging" | sed -n "s/^package: .* versionCode='\([^']*\)'.*/\1/p")"
+version_name="$(printf '%s\n' "$badging" | sed -n "s/^package: .* versionName='\([^']*\)'.*/\1/p")"
 if [ "$package" != "$PACKAGE" ]; then
   echo "::error::$(basename "$apk") is ${package:-not an app package}, expected $PACKAGE."
   exit 1
@@ -100,10 +100,40 @@ echo "$(basename "$apk"): $package $version_name (versionCode $version_code), si
 
 if [ -z "$expected" ]; then
   echo "No signing key pin set (optional here): fingerprint not compared."
-  exit 0
-fi
-if [ "$digest" != "$expected" ]; then
+elif [ "$digest" != "$expected" ]; then
   echo "::error::$(basename "$apk") is signed with a different key than ANDROID_SIGNING_CERT_SHA256; it wouldn't install over earlier releases."
   exit 1
+else
+  echo "Signed with the expected key."
 fi
-echo "Signed with the expected key."
+
+node --input-type=module - "$apk" "$package" "$version_code" "$version_name" <<'JS'
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
+
+const [path, packageName, code, versionName] = process.argv.slice(2);
+const versionCode = Number(code);
+if (!Number.isSafeInteger(versionCode)) {
+  console.error("::error::APK versionCode is outside the safe integer range.");
+  process.exit(1);
+}
+if (!/^\d+\.\d+\.\d+$/.test(versionName)) {
+  console.error("::error::APK versionName must be x.y.z.");
+  process.exit(1);
+}
+
+const bytes = readFileSync(path);
+const metadata = {
+  schema: 1,
+  package: packageName,
+  versionCode,
+  versionName,
+  apk: {
+    name: basename(path),
+    size: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  },
+};
+writeFileSync(path + ".json", JSON.stringify(metadata, null, 2) + "\n");
+JS

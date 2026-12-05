@@ -17,7 +17,20 @@ async function folder(t, files) {
   return dir;
 }
 
-const complete = (names = REQUIRED_ASSETS) => Object.fromEntries(names.map((name) => [name, `contents of ${name}`]));
+function complete(names = REQUIRED_ASSETS) {
+  const files = Object.fromEntries(names.map((name) => [name, `contents of ${name}`]));
+  if (files["Hamstr.apk.json"]) {
+    const apk = Buffer.from("contents of Hamstr.apk");
+    files["Hamstr.apk.json"] = JSON.stringify({
+      schema: 1,
+      package: "com.myhamstr.app",
+      versionCode: 12,
+      versionName: "1.0.2",
+      apk: { name: "Hamstr.apk", size: apk.length, sha256: createHash("sha256").update(apk).digest("hex") },
+    });
+  }
+  return files;
+}
 
 // An in-memory GitHub: releases with assets, git tags, and a log of every call in order.
 function fakeGitHub({ releases = [], tags = [], fail = {} } = {}) {
@@ -54,7 +67,9 @@ function fakeGitHub({ releases = [], tags = [], fail = {} } = {}) {
       maybeFail("uploadAsset", name);
       const release = state.releases.find((candidate) => candidate.id === id);
       const size = fail.wrongSize === name ? data.length + 1 : data.length;
-      release.assets.push({ id: nextId++, name, size, state: "uploaded" });
+      const digestData = fail.wrongDigest === name ? Buffer.from("wrong upload") : data;
+      const digest = "sha256:" + createHash("sha256").update(digestData).digest("hex");
+      release.assets.push({ id: nextId++, name, size, state: "uploaded", digest });
     },
     listAssets: async (id) => { calls.push(["listAssets", id]); return state.releases.find((release) => release.id === id).assets; },
     updateRelease: async (id, data) => {
@@ -106,8 +121,38 @@ test("missing, empty or unexpected files publish nothing and make no GitHub call
 test("a release missing any required file never publishes", async (t) => {
   const dir = await folder(t, { "Hamstr.ipa": "ipa" });
   const { api, calls } = fakeGitHub();
-  await assert.rejects(publishRelease({ api, dir, tag: "v1.0.1-1", target: "abc", name: "n", body: "b", log: quiet }), /missing Hamstr\.apk, source\.json, Hamstr-icon\.png, Hamstr-Music-Windows\.exe/);
+  await assert.rejects(publishRelease({ api, dir, tag: "v1.0.1-1", target: "abc", name: "n", body: "b", log: quiet }), /missing Hamstr\.apk, Hamstr\.apk\.json, source\.json, Hamstr-icon\.png, Hamstr-Music-Windows\.exe/);
   assert.deepEqual(calls, []);
+});
+
+test("Android metadata must be present and match the APK before creating a draft", async (t) => {
+  const files = complete();
+  const swapped = files["Hamstr.apk"].replace("contents", "replaced");
+  assert.equal(swapped.length, files["Hamstr.apk"].length);
+  const metadata = JSON.parse(files["Hamstr.apk.json"]);
+  for (const [fixture, error] of [
+    [complete(REQUIRED_ASSETS.filter((name) => name !== "Hamstr.apk.json")), /missing Hamstr\.apk\.json/],
+    [{ ...files, "Hamstr.apk.json": "{" }, /not valid JSON/],
+    [{ ...files, "Hamstr.apk.json": JSON.stringify({ ...metadata, versionCode: undefined }) }, /invalid APK version metadata/],
+    [{ ...files, "Hamstr.apk.json": JSON.stringify({ ...metadata, versionCode: 0 }) }, /invalid APK version metadata/],
+    [{ ...files, "Hamstr.apk": swapped }, /doesn't match Hamstr\.apk/],
+    [{ ...files, "Hamstr.apk": swapped + "!" }, /doesn't match Hamstr\.apk/],
+  ]) {
+    const dir = await folder(t, fixture);
+    const { api, calls } = fakeGitHub();
+    await assert.rejects(publishRelease({ api, dir, tag: "v1.0.2-2", target: "abc", name: "n", body: "b", log: quiet }), error);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("a wrong digest for either uploaded Android file leaves the draft unpublished", async (t) => {
+  const dir = await folder(t, complete());
+  for (const name of ["Hamstr.apk", "Hamstr.apk.json"]) {
+    const { api, calls } = fakeGitHub({ fail: { wrongDigest: name } });
+    await assert.rejects(publishRelease({ api, dir, tag: "v1.0.2-2", target: "abc", name: "n", body: "b", log: quiet }),
+      /doesn't match the built files \(Hamstr\.apk(?:\.json)?\)/);
+    assert.ok(!names(calls).includes("updateRelease"));
+  }
 });
 
 test("a failed upload leaves an unpublished draft and the previous latest untouched", async (t) => {
