@@ -2,6 +2,7 @@
 # through the Codemagic API when GitHub never assigns a runner to the matching macOS arm64 job
 # (scripts/release/runner-check.mjs). They build with the same scripts as the GitHub jobs and record
 # what they built in build-provenance.json, which the GitHub job verifies before using the files.
+# On the ipa branch, a manual iOS test can instead resolve Hamstr dev once at checkout.
 # No signing credentials, no publishing, no automatic triggers.
 #
 # Started with these environment variables (scripts/release/codemagic.mjs):
@@ -26,7 +27,15 @@ definitions:
         cd "$CM_BUILD_DIR"
         : "${CROSS_REPO_TOKEN:?Set the read-only CROSS_REPO_TOKEN in github_credentials}"
         : "${PERSONAL_URL:?Set PERSONAL_URL in github_credentials for the public-build scan}"
-        if ! [[ "${TEMUFY_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+        hamstr_ref="${TEMUFY_SHA:-}"
+        follow_dev=false
+        if [[ "${CM_BRANCH:-}" == "ipa" && "${HAMSTR_IPA_TEST_TRACK:-}" == "dev" && -z "$hamstr_ref" ]]; then
+          hamstr_ref="refs/heads/dev"
+          follow_dev=true
+          BUILD_NUMBER="${PROJECT_BUILD_NUMBER:-${BUILD_NUMBER:-5}}"
+          if [[ "$BUILD_NUMBER" =~ ^[1-4]$ ]]; then BUILD_NUMBER=5; fi
+        fi
+        if [[ "$follow_dev" != true ]] && ! [[ "$hamstr_ref" =~ ^[0-9a-f]{40}$ ]]; then
           echo "TEMUFY_SHA must be a full commit SHA (got '${TEMUFY_SHA:-}'); start this build from the release workflow."
           exit 1
         fi
@@ -50,8 +59,17 @@ definitions:
         chmod 700 "$askpass"
         git init -q target
         git -C target remote add origin https://github.com/SergioDPal/hamstr-music.git
-        GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$askpass" git -C target -c credential.helper= fetch --depth=1 origin "$TEMUFY_SHA"
-        git -C target checkout -q --detach FETCH_HEAD
+        GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$askpass" git -C target -c credential.helper= fetch --depth=1 origin "$hamstr_ref"
+        resolved_sha="$(git -C target rev-parse --verify 'FETCH_HEAD^{commit}')"
+        [[ "$resolved_sha" =~ ^[0-9a-f]{40}$ ]]
+        if [[ "$follow_dev" == true ]]; then
+          TEMUFY_SHA="$resolved_sha"
+          printf '%s\n' "TEMUFY_SHA=$TEMUFY_SHA" "BUILD_NUMBER=$BUILD_NUMBER" >> "${CM_ENV:?Missing Codemagic environment file}"
+          printf 'Hamstr dev resolved to %s (test build %s).\n' "$TEMUFY_SHA" "$BUILD_NUMBER"
+        else
+          test "$resolved_sha" = "$TEMUFY_SHA"
+        fi
+        git -C target checkout -q --detach "$resolved_sha"
         test "$(git -C target rev-parse HEAD)" = "$TEMUFY_SHA"
         unset CROSS_REPO_TOKEN PERSONAL_URL
         bash scripts/release/public-build-check.sh preflight target
@@ -64,9 +82,8 @@ workflows:
     environment:
       <<: *environment
       vars:
-        # Defaults for running the existing workflow directly on this test branch.
-        TEMUFY_SHA: "db0078d1bdfbe25d3cea1f27daa4973f81ed796f"
-        BUILD_NUMBER: "5"
+        # Resolve dev only for this branch's manual iOS checks. Release builds still pass a SHA.
+        HAMSTR_IPA_TEST_TRACK: "dev"
     scripts:
       - *fetch_temufy
       - name: Build Hamstr.ipa
