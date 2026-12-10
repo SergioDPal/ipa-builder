@@ -61,7 +61,12 @@ workflows:
     name: Hamstr.ipa (fallback for GitHub's macOS runners)
     instance_type: mac_mini_m2
     max_build_duration: 60
-    environment: *environment
+    environment:
+      <<: *environment
+      vars:
+        # Defaults for running the existing workflow directly on this test branch.
+        TEMUFY_SHA: "db0078d1bdfbe25d3cea1f27daa4973f81ed796f"
+        BUILD_NUMBER: "5"
     scripts:
       - *fetch_temufy
       - name: Build Hamstr.ipa
