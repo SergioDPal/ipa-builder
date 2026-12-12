@@ -17,6 +17,10 @@ Your music library, on your phone. Hamstr Music lets you listen to your own musi
 | Mac (Intel) | [Hamstr-Music-macOS-x64.dmg](https://github.com/SergioDPal/ipa-builder/releases/latest/download/Hamstr-Music-macOS-x64.dmg) |
 | Linux | [Hamstr-Music-Linux.AppImage](https://github.com/SergioDPal/ipa-builder/releases/latest/download/Hamstr-Music-Linux.AppImage) |
 
+- **Windows:** Open the `.exe` and follow the installer.
+- **Mac:** Open the `.dmg` and follow the instructions in the window.
+- **Linux:** Right-click the `.AppImage`, open **Properties → Permissions**, and allow it to run as a program. Then double-click it.
+
 **Android:** Install from the setup guide or [download the APK](https://github.com/SergioDPal/ipa-builder/releases/latest/download/Hamstr.apk).
 
 **iPhone:** Follow the SideStore instructions in the setup guide. Hamstr isn't installed through the App Store, and apps installed with a free Apple Account need periodic refreshes.
@@ -24,7 +28,3 @@ Your music library, on your phone. Hamstr Music lets you listen to your own musi
 ## Already using Hamstr?
 
 Check the [latest release notes](https://github.com/SergioDPal/ipa-builder/releases/latest) for what's changed and whether you need to update the app, your music server, or both.
-
-Questions or suggestions? Email [suggestions@myhamstr.com](mailto:suggestions@myhamstr.com). Don't include your password or setup backup.
-
-This is the public download and release page. The Hamstr Music app source is private. [Build and release documentation](BUILDING.md) is available separately.
