@@ -17,6 +17,10 @@ Tu biblioteca de música, en el móvil. Con Hamstr Music puedes escuchar tu prop
 | Mac (Intel) | [Hamstr-Music-macOS-x64.dmg](https://github.com/SergioDPal/ipa-builder/releases/latest/download/Hamstr-Music-macOS-x64.dmg) |
 | Linux | [Hamstr-Music-Linux.AppImage](https://github.com/SergioDPal/ipa-builder/releases/latest/download/Hamstr-Music-Linux.AppImage) |
 
+- **Windows:** Abre el archivo `.exe` y sigue los pasos del instalador.
+- **Mac:** Abre el archivo `.dmg` y sigue las instrucciones de la ventana.
+- **Linux:** Haz clic derecho en el archivo `.AppImage`, abre **Propiedades → Permisos** y permite ejecutarlo como programa. Luego ábrelo con doble clic.
+
 **Android:** Instala la app desde la guía de configuración o [descarga el APK](https://github.com/SergioDPal/ipa-builder/releases/latest/download/Hamstr.apk).
 
 **iPhone:** Sigue los pasos de SideStore en la guía de configuración. Hamstr no se instala desde la App Store. Las apps instaladas con una cuenta de Apple gratuita deben renovarse periódicamente.
@@ -24,7 +28,3 @@ Tu biblioteca de música, en el móvil. Con Hamstr Music puedes escuchar tu prop
 ## ¿Ya usas Hamstr?
 
 Consulta las [notas de la última versión](https://github.com/SergioDPal/ipa-builder/releases/latest) para ver qué ha cambiado y si tienes que actualizar la app, tu servidor de música o ambos.
-
-¿Tienes dudas o sugerencias? Escríbenos a [suggestions@myhamstr.com](mailto:suggestions@myhamstr.com). No incluyas tu contraseña ni una copia de seguridad de la configuración.
-
-Esta es la página pública de descargas y versiones. El código de la app Hamstr Music es privado. La [documentación de compilación y publicación](BUILDING.es.md) está aparte.
