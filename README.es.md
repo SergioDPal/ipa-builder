@@ -13,9 +13,9 @@ Tu biblioteca de música, en el móvil. Con Hamstr Music puedes escuchar tu prop
 | Sistema | Descarga |
 | --- | --- |
 | Windows | [Hamstr-Music-Windows.exe](https://github.com/SergioDPal/ipa-builder/releases/latest/download/Hamstr-Music-Windows.exe) |
-| Mac (Apple Silicon) | [Hamstr-Music-macOS-arm64.dmg](https://github.com/SergioDPal/ipa-builder/releases/latest/download/Hamstr-Music-macOS-arm64.dmg) |
-| Mac (Intel) | [Hamstr-Music-macOS-x64.dmg](https://github.com/SergioDPal/ipa-builder/releases/latest/download/Hamstr-Music-macOS-x64.dmg) |
-| Linux | [Hamstr-Music-Linux.AppImage](https://github.com/SergioDPal/ipa-builder/releases/latest/download/Hamstr-Music-Linux.AppImage) |
+| Mac (Apple Silicon) | [Hamstr-Music-macOS-arm64.dmg](https://github.com/SergioDPal/ipa-builder/releases/latest/download/Hamstr-Music-macOS-arm64.dmg) **(Sin probar)** |
+| Mac (Intel) | [Hamstr-Music-macOS-x64.dmg](https://github.com/SergioDPal/ipa-builder/releases/latest/download/Hamstr-Music-macOS-x64.dmg) **(Sin probar)** |
+| Linux | [Hamstr-Music-Linux.AppImage](https://github.com/SergioDPal/ipa-builder/releases/latest/download/Hamstr-Music-Linux.AppImage) **(Sin probar)** |
 
 - **Windows:** Abre el archivo `.exe` y sigue los pasos del instalador.
 - **Mac:** Abre el archivo `.dmg` y sigue las instrucciones de la ventana.
