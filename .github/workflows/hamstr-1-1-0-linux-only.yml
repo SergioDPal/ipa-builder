@@ -1,0 +1,101 @@
+name: Hamstr Music 1.1.0 Linux-only build
+
+# One-time, build-only. Preserve the tested Windows and mobile artifacts.
+on:
+  push:
+    branches:
+      - release-build/hamstr-1.1.0-linux-only
+    paths:
+      - .github/workflows/hamstr-1-1-0-linux-only.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hamstr-1-1-0-linux-only
+  cancel-in-progress: false
+
+jobs:
+  desktop:
+    name: Desktop (${{ matrix.file }})
+    if: github.run_attempt == '1'
+    strategy:
+      # Report the result for each requested artifact independently.
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            file: Hamstr-Music-Linux.AppImage
+            arch: x64
+            resources: dist/linux-unpacked/resources
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      TEMUFY_SHA: c6e58769699d09c2e65955a132ed8b168c4300e3
+      FILE: ${{ matrix.file }}
+      ARCH: ${{ matrix.arch }}
+      RESOURCES: ${{ matrix.resources }}
+      # Unsigned: electron-builder must not pick up any signing identity on the runner.
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - name: Check out the release scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: tools
+
+      - name: Check out Hamstr at the resolved commit
+        uses: actions/checkout@v4
+        with:
+          repository: SergioDPal/hamstr-music
+          ref: c6e58769699d09c2e65955a132ed8b168c4300e3
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          persist-credentials: false
+          path: target
+
+      - name: Confirm the commit
+        working-directory: target
+        run: test "$(git rev-parse HEAD)" = "$TEMUFY_SHA"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Shared with the Codemagic arm64 fallback (codemagic.yaml): checks the chip, runs Hamstr's
+      # `npm run dist`, checks the packaged app for private files and the personal Worker URL
+      # (before compression), and on macOS the ad-hoc signature. Any hit fails this job.
+      - name: Build Hamstr Music
+        env:
+          PERSONAL_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL }}
+        run: tools/scripts/release/build-desktop.sh target "$FILE" "$ARCH" "$RESOURCES"
+
+      # Linux only, as in Hamstr's own desktop CI: the packaging tests that need the real build,
+      # and starting the AppImage under a virtual display until the wizard answers. The other
+      # systems are checked by hand (see README).
+      - name: Install backend dependencies for packaging tests
+        working-directory: target/backend
+        run: npm ci
+
+      - name: Run the packaging tests on the build
+        if: runner.os == 'Linux'
+        working-directory: target/desktop
+        env:
+          HAMSTR_PACKAGED: "1"
+        run: node --test test/packaging.test.js
+
+      - name: Smoke-test the AppImage
+        if: runner.os == 'Linux'
+        working-directory: target/desktop
+        run: |
+          command -v xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
+          ./scripts/smoke-appimage.sh "dist/$FILE"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.file }}
+          path: target/desktop/dist/${{ matrix.file }}
+          retention-days: 1
+          if-no-files-found: error
